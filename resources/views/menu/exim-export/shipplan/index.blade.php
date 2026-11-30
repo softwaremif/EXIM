@@ -3385,7 +3385,7 @@
                     ${imgHtml}
                     <div class="cell-stack">
                         <div class="cs-main">${row.OP ?? '-'}</div>
-                        <div class="cs-sub">${row.buyer ?? '-'}</div>
+                        <div class="cs-sub">${escapeHtml(row.po_buyer || '-')}</div>
                         <div class="cs-sub">PO/Style : ${row.POno ? row.POno : row.style}</div>
                         <div class="cs-sub">POref : ${row.poref ?? '-'}</div>
                     </div>

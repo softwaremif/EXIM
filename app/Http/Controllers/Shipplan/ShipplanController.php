@@ -132,6 +132,8 @@ class ShipplanController extends Controller
 
         $this->addOrderImageToRows($result);
         $this->addUsernameToRows($result);
+        // buyer per OP / PO (bukan gabungan export.buyer) untuk rincian PO saat baris di-expand
+        $this->addPoBuyerToRows($result);
 
         $byExport = $result->groupBy('exportpk');
 
@@ -1448,7 +1450,8 @@ class ShipplanController extends Controller
         // jejak edit hanya ada di cont (tidak diarsipkan), tetap dikosongkan untuk container pengganti
         $editCols = array_values(array_intersect(GateController::EDIT_COLUMNS, $contCols));
         // container pengganti juga lepas dari grup truk LCL (dikelompokkan ulang menurut plat + ETA baru)
-        $tripCols = array_values(array_intersect([GateController::TRIP_COLUMN], $contCols));
+        // jam tiba awal (Catat jam tiba) & petugas gate out ikut dikosongkan untuk container pengganti
+        $tripCols = array_values(array_intersect([GateController::TRIP_COLUMN, GateController::ARRIVE_COLUMN, GateController::ARRIVE_GUARD_COLUMN, GateController::OUT_GUARDS_COLUMN], $contCols));
         $reset = array_fill_keys(array_merge(['nopol', 'noseal', 'actcontdate'], $gateCols, $editCols, $tripCols), null);
         $reset['contno'] = !empty($v['contno']) ? strtoupper(preg_replace('/\s+/', '', $v['contno'])) : null;
 
@@ -2756,6 +2759,37 @@ class ShipplanController extends Controller
     // ENRICHMENT (ordno/style/season/idship/part/status_label)
     // - dipakai bareng oleh getListExport & exportExcel
     // ============================================================
+    /**
+     * po_buyer per baris PO: buyer dari data MD (andon po.buyer) untuk POno + OP + poref baris itu; poref tidak cocok
+     * (mis. "-" vs kosong) -> cukup POno + OP. Buyer kosong / "-" di MD -> null (tampil "-").
+     */
+    private function addPoBuyerToRows($rows): void
+    {
+        $ponos = collect($rows)->pluck('POno')->filter()->unique()->values();
+        if ($ponos->isEmpty()) {
+            return;
+        }
+        $norm = fn($v) => trim((string) $v) === '-' ? '' : trim((string) $v);
+        $exact = [];
+        $byOp = [];
+        foreach ($ponos->chunk(500) as $chunk) {
+            foreach (DB::connection('mysql_andon')->table('po')->whereIn('POno', $chunk->all())
+                ->get(['POno', 'OP', 'poref', self::PO_BUYER_COL . ' as buyer']) as $po) {
+                $b = $norm($po->buyer);
+                if ($b === '') {
+                    continue;
+                }
+                $k = trim((string) $po->POno) . '|' . trim((string) $po->OP);
+                $exact[$k . '|' . $norm($po->poref)] = $b;
+                $byOp[$k][$b] = true;
+            }
+        }
+        foreach ($rows as $r) {
+            $k = trim((string) ($r->POno ?? '')) . '|' . trim((string) ($r->OP ?? ''));
+            $r->po_buyer = $exact[$k . '|' . $norm($r->poref ?? '')] ?? (isset($byOp[$k]) ? implode(', ', array_keys($byOp[$k])) : null);
+        }
+    }
+
     private function enrichExportRows($result, int $offset = 0)
     {
         if ($result->isEmpty()) {
