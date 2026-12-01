@@ -298,13 +298,18 @@
 
             <div class="dpo-body">
                 <div class="dpo-icon"><i class="bi bi-trash3"></i></div>
-                <h5 class="dpo-title">Hapus PO dari Shipment Plan?</h5>
-                <div class="dpo-po">PO <strong id="dpoPoNo">-</strong></div>
+                <h5 class="dpo-title" id="dpoTitle">Hapus PO dari Shipment Plan?</h5>
+                <div class="dpo-po" id="dpoSingle">PO <strong id="dpoPoNo">-</strong></div>
+                {{-- hapus beberapa PO (checkbox + header biru): daftar PO per SP --}}
+                <div class="dpo-multi d-none" id="dpoMulti"></div>
+                {{-- carton yang masih di-load: di-unload otomatis saat konfirmasi --}}
+                <div class="dpo-unload d-none" id="dpoUnload"></div>
 
                 <ul class="dpo-list">
-                    <li><i class="bi bi-dash-circle"></i> PO ini dihapus dari shipment plan.</li>
-                    <li><i class="bi bi-box-seam"></i> PO tidak bisa dihapus kalau cartonnya masih di-load di container
-                        (unload dulu).</li>
+                    <li><i class="bi bi-dash-circle"></i> <span id="dpoWhat">PO ini dihapus dari shipment plan.</span></li>
+                    <li><i class="bi bi-layers"></i> Tiap shipment plan harus tetap punya minimal 1 PO.</li>
+                    <li><i class="bi bi-box-seam"></i> Carton yang masih di-load di container akan di-unload otomatis
+                        (kecuali carton yang sudah masuk container / sudah dicentang security, atau container sudah keluar pabrik).</li>
                     <li><i class="bi bi-exclamation-triangle"></i> Tindakan ini tidak bisa dibatalkan.</li>
                 </ul>
 

@@ -2746,6 +2746,73 @@
             margin-bottom: 16px;
         }
 
+        /* peringatan carton di-unload otomatis saat hapus PO */
+        .dpo-unload {
+            margin: 0 0 14px;
+            padding: 10px 12px;
+            border: 1px solid #FEDF89;
+            border-radius: 10px;
+            background: #FFFAEB;
+            color: #93370D;
+            text-align: left;
+            font-size: .8rem;
+        }
+
+        .dpo-unload-title {
+            display: flex;
+            gap: 8px;
+            font-weight: 700;
+            margin-bottom: 4px;
+        }
+
+        .dpo-unload ul {
+            margin: 0;
+            padding-left: 26px;
+            max-height: 120px;
+            overflow: auto;
+        }
+
+        .dpo-unload-note {
+            margin-top: 6px;
+            color: #B54708;
+            font-size: .74rem;
+        }
+
+        /* hapus beberapa PO sekaligus: daftar PO per SP */
+        .dpo-multi {
+            max-height: 160px;
+            overflow: auto;
+            margin: 0 0 16px;
+            padding: 8px 10px;
+            border: 1px solid #EAECF0;
+            border-radius: 10px;
+            background: #F9FAFB;
+            text-align: left;
+            font-size: .8rem;
+        }
+
+        .dpo-multi-sp {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 0;
+        }
+
+        .dpo-multi-sp b {
+            color: #2F6FED;
+            margin-right: 4px;
+        }
+
+        .dpo-multi-sp span {
+            padding: 1px 8px;
+            border-radius: 6px;
+            background: #FFFFFF;
+            border: 1px solid #EAECF0;
+            color: #344054;
+            font-weight: 600;
+        }
+
         .dpo-list {
             list-style: none;
             margin: 0 0 8px;
@@ -3009,7 +3076,7 @@
                 if (row.po_count > 1 && row.stscancel < 1) {
                     html += `<a href="javascript:void(0)" class="sp-po-action text-danger"`
                         + ` data-bs-toggle="tooltip" title="Delete PO number"`
-                        + ` onclick="event.stopPropagation(); delete_po(${row.poexportpk}, '${(row.POno || '').replace(/'/g, "\\'")}')">`
+                        + ` onclick="event.stopPropagation(); delete_po(${row.poexportpk}, '${(row.POno || '').replace(/'/g, "\\'")}', ${Number(row.ctn_load || 0)}, ${Number(row.ctn_stuffed || 0)})">`
                         + `<i class="bi bi-trash"></i></a>`;
                 }
 
@@ -4984,6 +5051,7 @@
                 $('#count2').addClass('d-none');
                 $('#set_inv').hide();
                 $('#set_peb').hide();
+                $('#del_po').hide();
 
                 $('#dgShipmentPlan').datagrid('clearSelections');
 
@@ -4994,6 +5062,9 @@
             // Ada row yang dicentang
             $('#myHeader2').removeClass('d-none');
             $('#count2').removeClass('d-none');
+
+            // hapus PO boleh lintas SP (tiap SP tetap minimal 1 PO, dicek di delete_checked_po & server)
+            $('#del_po').toggle(rows.every(row => Number(row.stscancel || 0) < 1));
 
             // Cek apakah semua exportpk sama
             const firstExportpk = rows[0].exportpk;
@@ -6685,13 +6756,66 @@
             const btnText = document.getElementById('dpoBtnText');
             const errorBox = document.getElementById('dpoError');
 
-            let pendingPk = null;
+            let pendingPk = null; // "12" atau "12,13,14"
+            let autoUnload = false; // true = user sudah diberi tahu carton akan di-unload otomatis
+            const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+            function openModal(pks, rows) {
+                pendingPk = pks.join(',');
+                const multi = rows.length > 1;
+                document.getElementById('dpoTitle').textContent = multi
+                    ? `Hapus ${rows.length} PO dari Shipment Plan?` : 'Hapus PO dari Shipment Plan?';
+                document.getElementById('dpoWhat').textContent = multi
+                    ? `${rows.length} PO ini dihapus dari shipment plan.` : 'PO ini dihapus dari shipment plan.';
+                document.getElementById('dpoSingle').classList.toggle('d-none', multi);
+                document.getElementById('dpoPoNo').textContent = (rows[0] && rows[0].POno) || '-';
+
+                const box = document.getElementById('dpoMulti');
+                box.classList.toggle('d-none', !multi);
+                if (multi) {
+                    const bySp = new Map();
+                    rows.forEach(r => {
+                        const sp = r.idship || ('SP' + String(r.exportpk || '').padStart(4, '0'));
+                        if (!bySp.has(sp)) bySp.set(sp, []);
+                        bySp.get(sp).push(r.POno || '-');
+                    });
+                    box.innerHTML = Array.from(bySp, ([sp, list]) =>
+                        `<div class="dpo-multi-sp"><b>${esc(sp)}</b>${list.map(p => `<span>${esc(p)}</span>`).join('')}</div>`).join('');
+                }
+
+                // perkiraan dari data tabel (ctn_load); kalau ternyata ada yang di-load, server membalas needs_unload
+                showUnload(rows.filter(r => Number(r.ctn_load || 0) > 0)
+                    .map(r => ({ POno: r.POno, cartons: Number(r.ctn_load), containers: [] })));
+
+                errorBox.classList.add('d-none');
+                setLoading(false);
+                (bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl)).show();
+            }
+
+            // peringatan: carton yang masih di-load akan di-unload otomatis saat konfirmasi
+            function showUnload(list) {
+                const box = document.getElementById('dpoUnload');
+                autoUnload = list.length > 0;
+                box.classList.toggle('d-none', !autoUnload);
+                if (!autoUnload) {
+                    box.innerHTML = '';
+                    return;
+                }
+                const total = list.reduce((n, l) => n + Number(l.cartons || 0), 0);
+                box.innerHTML = `
+                    <div class="dpo-unload-title"><i class="bi bi-exclamation-triangle-fill"></i>
+                        <span>${total.toLocaleString('en-US')} carton masih di-load di container dan akan di-unload otomatis</span></div>
+                    <ul>${list.map(l => `<li><b>${esc(l.POno)}</b>: ${Number(l.cartons).toLocaleString('en-US')} carton`
+                        + (l.containers && l.containers.length ? ` dari ${esc(l.containers.join(', '))}` : '') + `</li>`).join('')}</ul>
+                    <div class="dpo-unload-note">Carton mix / bundle ikut keluar utuh. Pastikan carton fisiknya juga dikeluarkan dari container.</div>`;
+            }
 
             function setLoading(on) {
                 btnConfirm.disabled = on;
                 btnCancel.disabled = on;
                 spinner.classList.toggle('d-none', !on);
-                btnText.textContent = on ? 'Menghapus...' : 'Ya, Hapus';
+                btnText.textContent = on ? (autoUnload ? 'Unload & menghapus...' : 'Menghapus...')
+                    : (autoUnload ? 'Ya, Unload & Hapus' : 'Ya, Hapus');
             }
 
             function showError(msg) {
@@ -6699,15 +6823,42 @@
                 errorBox.classList.remove('d-none');
             }
 
-            // dipanggil dari tombol/menu: delete_po(row.poexportpk, row.POno)
-            window.delete_po = function(poexportpk, pono) {
-                pendingPk = poexportpk;
-                document.getElementById('dpoPoNo').textContent = pono || '-';
-                errorBox.classList.add('d-none');
-                setLoading(false);
+            // carton yang sudah masuk container (stuffing dicentang security) tidak bisa di-unload: PO tidak boleh dihapus
+            function blockStuffed(rows) {
+                const list = rows.filter(r => Number(r.ctn_stuffed || 0) > 0);
+                if (!list.length) return false;
+                appAlert(`Carton PO ${list.map(r => `${r.POno} (${Number(r.ctn_stuffed)} carton)`).join(', ')} sudah masuk container `
+                    + `(sudah dicentang security saat stuffing), jadi tidak bisa di-unload dan PO tidak bisa dihapus.`, { type: 'error' });
+                return true;
+            }
 
-                const modal = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
-                modal.show();
+            // dipanggil dari tombol/menu: delete_po(row.poexportpk, row.POno, row.ctn_load, row.ctn_stuffed)
+            window.delete_po = function(poexportpk, pono, ctnLoad, ctnStuffed) {
+                const row = { POno: pono, ctn_load: ctnLoad || 0, ctn_stuffed: ctnStuffed || 0 };
+                if (blockStuffed([row])) return;
+                openModal([poexportpk], [row]);
+            };
+
+            // tombol "Delete PO" di header biru: semua PO yang dicentang (boleh lintas SP)
+            window.delete_checked_po = function() {
+                const rows = getCheckedShipPos();
+                if (!rows.length) return;
+
+                // tiap SP harus tetap punya minimal 1 PO
+                const perSp = new Map();
+                rows.forEach(r => {
+                    const e = perSp.get(r.exportpk) || { n: 0, total: Number(r.po_count || 0), sp: r.idship || ('SP' + String(r.exportpk || '').padStart(4, '0')) };
+                    e.n++;
+                    perSp.set(r.exportpk, e);
+                });
+                const full = Array.from(perSp.values()).filter(e => e.total > 0 && e.n >= e.total).map(e => e.sp);
+                if (full.length) {
+                    appAlert(`Shipment plan ${full.join(', ')} harus tetap punya minimal 1 PO. Jangan centang semua PO di shipment yang sama.`, { type: 'error' });
+                    return;
+                }
+                if (blockStuffed(rows)) return;
+
+                openModal(rows.map(r => r.poexportpk), rows);
             };
 
             btnConfirm.addEventListener('click', function() {
@@ -6725,21 +6876,32 @@
                             'X-CSRF-TOKEN': tokenEl ? tokenEl.content : ''
                         },
                         body: JSON.stringify({
-                            poexportpk: pendingPk
+                            poexportpk: pendingPk,
+                            auto_unload: autoUnload ? 1 : 0
                         })
                     })
                     .then(async function(res) {
                         const data = await res.json().catch(function() {
                             return {};
                         });
+                        // ada carton di-load yang belum diberitahukan: tampilkan peringatan, user konfirmasi lagi
+                        if (res.status === 409 && data.needs_unload) {
+                            showUnload(data.loaded || []);
+                            setLoading(false);
+                            showError(data.message);
+                            return null;
+                        }
                         if (!res.ok || !data.success) {
                             throw new Error(data.message || ('HTTP ' + res.status));
                         }
                         return data;
                     })
                     .then(function(data) {
+                        if (!data) return;
                         bootstrap.Modal.getInstance(modalEl).hide();
                         if (typeof showToast === 'function') showToast(data.message, 'success');
+                        close_menu();
+                        menu2();
                         reloadSpGrid();
                     })
                     .catch(function(err) {
@@ -8103,6 +8265,12 @@
     <div class="header d-flex p-4 justify-content-between align-items-center w-100 d-none" id="myHeader2" style="">
         <div id="count2" class="d-none"></div>
         <div class="d-flex gap-4">
+            <div class="delete" id="del_po" style="width:auto;display:none;">
+                <a href="javascript:void(0)" plain="true" onclick="delete_checked_po();"
+                    style="color: #FFFFFF; text-decoration: none;">
+                    <i class="bi bi-trash"></i> Delete PO
+                </a>
+            </div>
             <div class="delete" id="set_peb" style="width:auto;display:none;">
                 <a href="javascript:void(0)" plain="true" onclick="set_peb();"
                     style="color: #FFFFFF; text-decoration: none;">

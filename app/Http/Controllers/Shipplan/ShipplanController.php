@@ -3899,33 +3899,37 @@ class ShipplanController extends Controller
         ]);
     }
 
+    // hapus 1 / beberapa PO dari shipment plan: poexportpk = "12" atau "12,13,14" (checkbox + header biru)
     public function deletePo(Request $request)
     {
-        $po = DB::table('poexport')
-            ->where('poexportpk', $request->input('poexportpk'))
-            ->first();
+        $pks = array_values(array_unique(array_filter(array_map('intval', explode(',', (string) $request->input('poexportpk', ''))))));
+        $pos = $pks ? DB::table('poexport')->whereIn('poexportpk', $pks)->orderBy('poexportpk')->get() : collect();
 
-        if (!$po) {
-            return response()->json(['success' => false, 'message' => 'Data PO tidak ditemukan.'], 404);
+        if ($pos->isEmpty() || $pos->count() < count($pks)) {
+            return response()->json(['success' => false, 'message' => 'Data PO tidak ditemukan. Muat ulang halaman lalu coba lagi.'], 404);
         }
 
-        $exportpk = $po->exportpk;
+        $spId = fn($id) => 'SP' . str_pad($id, 4, '0', STR_PAD_LEFT);
+        $byExport = $pos->groupBy('exportpk');
 
-        // export dengan 1 PO tidak boleh dihapus lewat sini
-        $totalPo = DB::table('poexport')->where('exportpk', $exportpk)->count();
-        if ($totalPo <= 1) {
+        // tiap shipment plan harus tetap punya minimal 1 PO
+        $totals = DB::table('poexport')->whereIn('exportpk', $byExport->keys()->all())
+            ->groupBy('exportpk')->select('exportpk', DB::raw('COUNT(*) AS n'))->pluck('n', 'exportpk');
+        $empty = $byExport->filter(fn($g, $exportpk) => (int) ($totals[$exportpk] ?? 0) - $g->count() < 1)->keys();
+        if ($empty->isNotEmpty()) {
             return response()->json([
                 'success' => false,
-                'message' => 'Shipment plan ini hanya punya 1 PO, tidak bisa dihapus dari sini.'
+                'message' => 'Shipment plan ' . $empty->map($spId)->implode(', ') . ' harus tetap punya minimal 1 PO. '
+                    . 'Jangan centang semua PO di shipment yang sama.'
             ], 422);
         }
 
         $andon = DB::connection('mysql_andon');
 
         // query dasar: carton milik PO ini di export ini (POno + OP + poref via tabel po)
-        $poCartons = function () use ($andon, $exportpk, $po) {
+        $poCartons = function ($po) use ($andon) {
             return $andon->table('pack')
-                ->where('exportpk', $exportpk)
+                ->where('exportpk', $po->exportpk)
                 ->where('POno', $po->POno)
                 ->where('OP', $po->OP)
                 ->whereIn('popk', function ($q) use ($po) {
@@ -3935,15 +3939,98 @@ class ShipplanController extends Controller
                 });
         };
 
-        // ATURAN BARU: kalau masih ada carton PO ini yang di-load di container, tidak boleh hapus
-        $loaded = $poCartons()->whereNotNull('contpk')->count();
-        if ($loaded > 0) {
-            return response()->json([
-                'success' => false,
-                'message' => "Carton PO {$po->POno} sudah di-load di container ({$loaded} carton). "
-                    . 'Unload dulu carton PO ini dari container, baru PO bisa dihapus.'
-            ], 422);
+        // carton PO yang masih di-load di container: di-unload otomatis (auto_unload=1, setelah user diberi tahu
+        // di modal konfirmasi) lewat API unload yang sama dengan tombol Unload. Carton mix / bundle ikut keluar utuh.
+        $loadedRows = collect();
+        foreach ($pos as $po) {
+            $loadedRows = $loadedRows->merge($poCartons($po)->whereNotNull('contpk')
+                ->get(['packpk', 'contpk', 'carton', 'part', 'mixno', 'bundlepk', 'status'])
+                ->map(fn($r) => (object) ((array) $r + ['POno' => $po->POno, 'exportpk' => (int) $po->exportpk])));
         }
+
+        if ($loadedRows->isNotEmpty()) {
+            $conts = DB::table('cont')->whereIn('contpk', $loadedRows->pluck('contpk')->unique()->all())
+                ->get(['contpk', 'contno', 'nopol', 'gate_out_at'])->keyBy('contpk');
+            $contLabel = fn($pk) => trim((string) ($conts[$pk]->contno ?? '')) ?: (trim((string) ($conts[$pk]->nopol ?? '')) ?: "container #{$pk}");
+            // 1 carton fisik = 1 bundle / 1 mix / 1 nomor carton + part
+            $cartonKey = fn($r) => !empty($r->bundlepk) ? 'b' . $r->bundlepk : (!empty($r->mixno) ? 'm' . $r->mixno : 'c' . $r->carton . '|' . (int) $r->part);
+
+            // carton yang sudah masuk container (dicentang security saat stuffing, pack.status 6 / 7) tidak boleh
+            // di-unload & PO-nya tidak boleh dihapus. Carton mix / bundle dicek utuh (ikut baris PO lain di dalamnya).
+            $isStuffed = fn($r) => in_array((int) $r->status, [6, 7], true);
+            $mixnos = $loadedRows->pluck('mixno')->filter()->unique()->values()->all();
+            $bundlepks = $loadedRows->pluck('bundlepk')->filter()->unique()->values()->all();
+            $stuffedGroups = ($mixnos || $bundlepks) ? $andon->table('pack')->whereIn('status', [6, 7])
+                ->where(function ($q) use ($mixnos, $bundlepks) {
+                    if ($mixnos) $q->orWhereIn('mixno', $mixnos);
+                    if ($bundlepks) $q->orWhereIn('bundlepk', $bundlepks);
+                })->get(['mixno', 'bundlepk']) : collect();
+            $stuffedMix = $stuffedGroups->pluck('mixno')->filter()->flip();
+            $stuffedBundle = $stuffedGroups->pluck('bundlepk')->filter()->flip();
+            $stuffed = $loadedRows->filter(fn($r) => $isStuffed($r)
+                || (!empty($r->mixno) && $stuffedMix->has($r->mixno))
+                || (!empty($r->bundlepk) && $stuffedBundle->has($r->bundlepk)));
+            if ($stuffed->isNotEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Carton PO ' . $stuffed->groupBy('POno')
+                        ->map(fn($g, $pono) => "{$pono} ({$g->unique($cartonKey)->count()} carton)")->implode(', ')
+                        . ' sudah masuk container (sudah dicentang security saat stuffing), jadi tidak bisa di-unload '
+                        . 'dan PO tidak bisa dihapus. Tidak ada PO yang dihapus.'
+                ], 422);
+            }
+
+            // container yang sudah keluar pabrik tidak bisa di-unload
+            $gone = $loadedRows->pluck('contpk')->unique()->filter(fn($pk) => !empty($conts[$pk]->gate_out_at ?? null));
+            if ($gone->isNotEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Carton PO ' . $loadedRows->whereIn('contpk', $gone->all())->pluck('POno')->unique()->implode(', ')
+                        . ' ada di container yang sudah keluar pabrik (' . $gone->map($contLabel)->implode(', ') . '), '
+                        . 'jadi tidak bisa di-unload. Tidak ada PO yang dihapus.'
+                ], 422);
+            }
+
+            $summary = $loadedRows->groupBy('POno')->map(fn($g, $pono) => [
+                'POno' => $pono,
+                'cartons' => $g->unique($cartonKey)->count(),
+                'containers' => $g->pluck('contpk')->unique()->map($contLabel)->values()->all(),
+            ])->values();
+
+            if (!$request->boolean('auto_unload')) {
+                return response()->json([
+                    'success' => false,
+                    'needs_unload' => true,
+                    'loaded' => $summary,
+                    'message' => 'Sebagian carton masih di-load di container dan akan di-unload otomatis. Konfirmasi sekali lagi untuk melanjutkan.'
+                ], 409);
+            }
+
+            // unload per SP + container (API Packing, di luar transaksi DB ini)
+            foreach ($loadedRows->groupBy(fn($r) => $r->exportpk . '#' . $r->contpk) as $g) {
+                $res = $this->callUnloadApi([
+                    'packpk' => $g->pluck('packpk')->map(fn($v) => (int) $v)->unique()->values()->all(),
+                    'exportpk' => $g->first()->exportpk,
+                    'contpk' => (int) $g->first()->contpk,
+                ]);
+                if ($res->getStatusCode() >= 300) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Gagal unload carton dari ' . $contLabel($g->first()->contpk) . ': '
+                            . ($res->getData(true)['message'] ?? 'error') . ' PO belum dihapus, silakan coba lagi.'
+                    ], 500);
+                }
+            }
+
+            $still = $pos->sum(fn($po) => $poCartons($po)->whereNotNull('contpk')->count());
+            if ($still > 0) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "{$still} carton masih tercatat di container setelah unload. PO belum dihapus, silakan coba lagi."
+                ], 500);
+            }
+        }
+        $unloaded = $loadedRows->isNotEmpty() ? $summary->sum('cartons') : 0;
 
         $newPOno = '';
         $newOP = '';
@@ -3953,48 +4040,54 @@ class ShipplanController extends Controller
         $andon->beginTransaction();
 
         try {
-            // carton yang tersisa (belum masuk container): lepas dari export
-            $unassigned = $poCartons()->update([
-                'exportpk' => null,
-                'contpk' => null,
-            ]);
+            foreach ($byExport as $exportpk => $group) {
+                $removedPopks = [];
 
-            DB::table('poexport')->where('poexportpk', $po->poexportpk)->delete();
+                foreach ($group as $po) {
+                    // carton yang tersisa (belum masuk container): lepas dari export
+                    $unassigned += $poCartons($po)->update([
+                        'exportpk' => null,
+                        'contpk' => null,
+                    ]);
 
-            // susun ulang POno & OP di export dari poexport yang tersisa
-            $remaining = DB::table('poexport')
-                ->where('exportpk', $exportpk)
-                ->orderBy('poexportpk')
-                ->get(['POno', 'OP']);
+                    DB::table('poexport')->where('poexportpk', $po->poexportpk)->delete();
 
-            $export = DB::table('export')->where('exportpk', $exportpk)->lockForUpdate()->first();
+                    // popk PO ini (POno + OP + poref) dikeluarkan dari export.popks
+                    $removedPopks = array_merge($removedPopks, $andon->table('po')
+                        ->where('POno', $po->POno)->where('OP', $po->OP)
+                        ->where(function ($q) use ($po) {
+                            if ((string) $po->poref === '') {
+                                $q->whereNull('poref')->orWhere('poref', '');
+                            } else {
+                                $q->where('poref', $po->poref);
+                            }
+                        })
+                        ->pluck('popk')->all());
+                }
 
-            $sep = (strpos((string) ($export->POno ?? ''), ', ') !== false
-                || strpos((string) ($export->OP ?? ''), ', ') !== false) ? ', ' : ',';
+                // susun ulang POno & OP di export dari poexport yang tersisa
+                $remaining = DB::table('poexport')
+                    ->where('exportpk', $exportpk)
+                    ->orderBy('poexportpk')
+                    ->get(['POno', 'OP']);
 
-            $newPOno = implode($sep, $remaining->pluck('POno')->filter()->unique()->all());
-            $newOP = implode($sep, $remaining->pluck('OP')->filter()->unique()->all());
+                $export = DB::table('export')->where('exportpk', $exportpk)->lockForUpdate()->first();
 
-            DB::table('export')->where('exportpk', $exportpk)->update([
-                'POno' => $newPOno,
-                'OP' => $newOP,
-            ]);
+                $sep = (strpos((string) ($export->POno ?? ''), ', ') !== false
+                    || strpos((string) ($export->OP ?? ''), ', ') !== false) ? ', ' : ',';
 
-            // popk PO ini (POno + OP + poref) dikeluarkan dari export.popks
-            $removedPopks = $andon->table('po')
-                ->where('POno', $po->POno)->where('OP', $po->OP)
-                ->where(function ($q) use ($po) {
-                    if ((string) $po->poref === '') {
-                        $q->whereNull('poref')->orWhere('poref', '');
-                    } else {
-                        $q->where('poref', $po->poref);
-                    }
-                })
-                ->pluck('popk')->all();
+                $newPOno = implode($sep, $remaining->pluck('POno')->filter()->unique()->all());
+                $newOP = implode($sep, $remaining->pluck('OP')->filter()->unique()->all());
 
-            $this->syncExportPopks($exportpk, [], $removedPopks);
-            // buyer mengikuti PO yang tersisa (data MD terbaru)
-            $this->refreshExportBuyer($exportpk);
+                DB::table('export')->where('exportpk', $exportpk)->update([
+                    'POno' => $newPOno,
+                    'OP' => $newOP,
+                ]);
+
+                $this->syncExportPopks($exportpk, [], array_values(array_unique($removedPopks)));
+                // buyer mengikuti PO yang tersisa (data MD terbaru)
+                $this->refreshExportBuyer($exportpk);
+            }
 
             DB::commit();
             $andon->commit();
@@ -4008,10 +4101,15 @@ class ShipplanController extends Controller
             ], 500);
         }
 
+        $label = $pos->count() > 1 ? $pos->count() . ' PO' : "PO {$pos->first()->POno}";
+
         return response()->json([
             'success' => true,
-            'message' => "PO {$po->POno} berhasil dihapus dari shipment plan."
+            'message' => "{$label} berhasil dihapus dari shipment plan."
+                . ($unloaded > 0 ? " {$unloaded} carton di-unload dari container." : '')
                 . ($unassigned > 0 ? " {$unassigned} carton dilepas dari shipment plan." : ''),
+            'deleted' => $pos->count(),
+            'unloaded' => $unloaded,
             'unassigned' => $unassigned,
             'POno' => $newPOno,
             'OP' => $newOP,
