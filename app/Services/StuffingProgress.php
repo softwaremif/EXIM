@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 // shipment plan & notifikasi email stuffing 100%
 // - total  = carton yang dialokasikan EXIM ke container shipment ini
 //            (pack.exportpk = shipment ini & pack.contpk terisi)
-// - loaded = dari carton tsb, yang sudah discan masuk container di
+// - loaded = dari carton tsb, yang sudah di-scan masuk container di
 //            FG Stuffing (pack.status 6 = Stuffing, 7 = Shipment)
 // - locked = dari carton tsb, yang sudah terkunci shipment (pack.status 7,
 //            mis. lewat menu Set Complete Shipment)

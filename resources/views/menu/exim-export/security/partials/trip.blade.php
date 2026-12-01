@@ -5,7 +5,7 @@
     <section class="sg-section" id="secTrip">
         <div>
             <h2 class="sg-section__title">Shipment di truk ini <span class="sg-trip__count">({{ $tripSps->count() }} SP)</span></h2>
-            <p class="sg-hint">Data truk cukup diisi sekali, otomatis tersimpan di semua SP. Ceklis carton tetap per SP.
+            <p class="sg-hint">Data truk cukup diisi sekali, otomatis tersimpan di semua SP. Centang carton tetap per SP.
                 SP di truk ini diatur EXIM; kalau truk yang datang tidak sesuai, hubungi EXIM.</p>
         </div>
         <ul class="sg-trip">

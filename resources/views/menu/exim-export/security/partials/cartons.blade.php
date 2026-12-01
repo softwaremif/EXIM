@@ -1,8 +1,8 @@
-{{-- Ceklis carton oleh security per container. Data & aturan di sistem Packing List (API):
-     tim stuffing scan / proses manual dulu (cekdate1), lalu security ceklis di sini (cekdate2)
-     -> carton baru dianggap masuk container. Di halaman: ringkasan; ceklis di modal full layar
-     berupa grid tile. Ketuk tile = detail isi carton; lingkaran pojok = ceklis cepat. Selalu konfirmasi.
-     Mode "Pilih": ketuk beberapa tile lalu ceklis / batalkan ceklis sekaligus (massal). --}}
+{{-- Centang carton oleh security per container. Data & aturan di sistem Packing List (API):
+     tim stuffing scan / proses manual dulu (cekdate1), lalu security centang di sini (cekdate2)
+     -> carton baru dianggap masuk container. Di halaman: ringkasan; centang di modal full layar
+     berupa grid tile. Ketuk tile = detail isi carton; lingkaran pojok = centang cepat. Selalu konfirmasi.
+     Mode "Pilih": ketuk beberapa tile lalu centang / batalkan centang sekaligus (massal). --}}
 <style>
     /* ---------- ringkasan di halaman ---------- */
     .ck-card { display: flex; flex-direction: column; gap: var(--space-3); }
@@ -116,7 +116,7 @@
     .ck-empty { text-align: center; color: var(--ink-muted); padding: var(--space-8) var(--space-4); grid-column: 1 / -1; }
 
     .ck-foot { padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom)); background: var(--surface-raised); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--space-2); }
-    /* mode pilih (ceklis massal) */
+    /* mode pilih (centang massal) */
     .ck-tools .sg-btn[aria-pressed="true"] { background: var(--ink); color: var(--surface-raised); border-color: var(--ink); }
     .ck-modal.is-select .ck-tile { cursor: pointer; }
     .ck-modal.is-select .ck-tile:not(.is-pickable) { opacity: .5; }
@@ -164,7 +164,7 @@
 </style>
 
 @php
-    // truk LCL dipakai beberapa SP: ceklis carton per SP ($s->ck = SP yang dipilih, ?sp=contpk)
+    // truk LCL dipakai beberapa SP: centang carton per SP ($s->ck = SP yang dipilih, ?sp=contpk)
     $ck = $s->ck ?? $s;
     $ckSps = ($s->members ?? collect())->count() > 1 ? $s->members : collect();
     // QR untuk tim stuffing (sistem Packing List): container tiba & belum keluar -> scan -> langsung ke container ini.
@@ -177,7 +177,7 @@
     data-check-url="{{ route('security.gate.cartons.check', $ck->contpk) }}" data-detail-url="{{ route('security.gate.cartons.detail', $ck->contpk) }}">
     @if ($ckSps->isNotEmpty())
         {{-- pindah SP memuat ulang halaman; ?sp= membuka tab Muat (done.blade.php data-start-tab) --}}
-        <nav class="sg-chips sg-chips--wrap" aria-label="Pilih shipment untuk ceklis carton">
+        <nav class="sg-chips sg-chips--wrap" aria-label="Pilih shipment untuk centang carton">
             @foreach ($ckSps as $m)
                 <a class="sg-chip {{ $m->contpk == $ck->contpk ? 'is-active' : '' }}"
                     href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $s->contpk, 'sp' => $m->contpk])) }}">
@@ -187,7 +187,7 @@
         </nav>
     @endif
     <div class="sg-section__head">
-        <h2 class="sg-section__title">Ceklis carton{{ $ckSps->isNotEmpty() ? ' · ' . $ck->idship : '' }}</h2>
+        <h2 class="sg-section__title">Centang carton{{ $ckSps->isNotEmpty() ? ' · ' . $ck->idship : '' }}</h2>
         @if ($stuffQrUrl)
             <button type="button" class="sg-btn sg-btn--ghost sg-btn--sm" id="ckQrOpen" title="QR untuk tim stuffing: scan dari sistem stuffing untuk langsung membuka container ini">@include('menu.exim-export.security.partials.icon', ['name' => 'qr']) QR stuffing</button>
         @endif
@@ -198,15 +198,15 @@
         <div class="ck-prog-text"><span data-prog-text>Memuat carton...</span><span data-prog-pct></span></div>
         <div class="ck-mifbar" data-mifbar hidden></div>
         <div class="ck-stats">
-            <button type="button" class="ck-stat" data-open="pending"><b data-n="pending">-</b><span>Belum discan stuffing</span></button>
-            <button type="button" class="ck-stat is-scan" data-open="scanned"><b data-n="scanned">-</b><span>Siap diceklis</span></button>
-            <button type="button" class="ck-stat is-ok" data-open="checked"><b data-n="checked">-</b><span>Sudah diceklis</span></button>
+            <button type="button" class="ck-stat" data-open="pending"><b data-n="pending">-</b><span>Belum di-scan stuffing</span></button>
+            <button type="button" class="ck-stat is-scan" data-open="scanned"><b data-n="scanned">-</b><span>Siap dicentang</span></button>
+            <button type="button" class="ck-stat is-ok" data-open="checked"><b data-n="checked">-</b><span>Sudah dicentang</span></button>
         </div>
         <div class="sg-alert sg-alert--danger" id="ckCardAlert" role="alert" hidden>
             @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])<div data-msg></div>
         </div>
         <button type="button" class="sg-btn sg-btn--primary sg-btn--lg sg-btn--block" id="ckOpen" disabled>
-            @include('menu.exim-export.security.partials.icon', ['name' => 'check'])<span data-open-label>Buka ceklis carton</span>
+            @include('menu.exim-export.security.partials.icon', ['name' => 'check'])<span data-open-label>Buka centang carton</span>
         </button>
     </div>
 </section>
@@ -216,7 +216,7 @@
     <div class="ck-head">
         <div class="ck-head__row">
             <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" data-ck-close aria-label="Tutup">@include('menu.exim-export.security.partials.icon', ['name' => 'back'])</button>
-            <h2 class="ck-head__title" id="ckTitle">Ceklis carton<small>{{ $s->is_lcl ? 'LCL' : 'Container' }} {{ $s->ident ?: '-' }} · {{ $ck->idship }}</small></h2>
+            <h2 class="ck-head__title" id="ckTitle">Centang carton<small>{{ $s->is_lcl ? 'LCL' : 'Container' }} {{ $s->ident ?: '-' }} · {{ $ck->idship }}</small></h2>
             <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" id="ckReloadIn" aria-label="Muat ulang data">@include('menu.exim-export.security.partials.icon', ['name' => 'refresh'])</button>
         </div>
         @php
@@ -249,7 +249,7 @@
                 @include('menu.exim-export.security.partials.icon', ['name' => 'search'])
                 <input type="search" id="ckQ" placeholder="Scan / cari barcode, no carton, PO, OP" autocomplete="off" enterkeyhint="go">
             </div>
-            <button type="button" class="sg-btn" id="ckSelect" aria-pressed="false" title="Pilih beberapa carton untuk diceklis / dibatalkan sekaligus">@include('menu.exim-export.security.partials.icon', ['name' => 'check']) Pilih</button>
+            <button type="button" class="sg-btn" id="ckSelect" aria-pressed="false" title="Pilih beberapa carton untuk dicentang / dibatalkan sekaligus">@include('menu.exim-export.security.partials.icon', ['name' => 'check']) Pilih</button>
         </div>
         <div class="ck-filters">
             <div class="ck-tabs" id="ckTabs" role="tablist" aria-label="Status carton"></div>
@@ -257,7 +257,7 @@
         </div>
     </div>
     <div class="ck-scanmsg" id="ckScanMsg" role="status" aria-live="assertive">
-        @include('menu.exim-export.security.partials.icon', ['name' => 'qr'])<span data-msg>Scan barcode carton dengan scanner untuk ceklis langsung.</span>
+        @include('menu.exim-export.security.partials.icon', ['name' => 'qr'])<span data-msg>Scan barcode carton dengan scanner untuk centang langsung.</span>
     </div>
     <div class="sg-alert sg-alert--danger ck-alert" id="ckAlert" role="alert" hidden>
         @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])<div data-msg></div>
@@ -277,9 +277,9 @@
             </div>
         </div>
         <div class="ck-legend">
-            <span><i style="background:var(--surface-sunken);border-color:var(--line-strong);border-style:dashed"></i>Belum discan stuffing</span>
-            <span><i style="background:var(--info-soft);border-color:var(--info)"></i>Siap diceklis</span>
-            <span><i style="background:var(--ok-soft);border-color:var(--ok)"></i>Sudah diceklis</span>
+            <span><i style="background:var(--surface-sunken);border-color:var(--line-strong);border-style:dashed"></i>Belum di-scan stuffing</span>
+            <span><i style="background:var(--info-soft);border-color:var(--info)"></i>Siap dicentang</span>
+            <span><i style="background:var(--ok-soft);border-color:var(--ok)"></i>Sudah dicentang</span>
         </div>
     </div>
 </div>
@@ -326,14 +326,14 @@
     const dt = t => t ? String(t).slice(8, 10) + '/' + String(t).slice(5, 7) + ' ' + time(t) : '-';
     const CHECK_ICON = '<svg class="sg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
     const DONE = ['checked', 'locked', 'old'];
-    const STATE = { scanned: 'Siap diceklis', pending: 'Belum discan stuffing', checked: 'Sudah diceklis', locked: 'Diceklis · terkunci', old: 'Sudah masuk (data lama)' };
+    const STATE = { scanned: 'Siap dicentang', pending: 'Belum di-scan stuffing', checked: 'Sudah dicentang', locked: 'Dicentang · terkunci', old: 'Sudah masuk (data lama)' };
     // [key, label, warna titik] -- warna sama dengan tile & keterangan di bawah
-    const TABS = [['pending', 'Belum discan', 'var(--line-strong)'], ['scanned', 'Siap diceklis', 'var(--info)'], ['checked', 'Sudah diceklis', 'var(--ok)'], ['all', 'Semua', '']];
+    const TABS = [['pending', 'Belum di-scan', 'var(--line-strong)'], ['scanned', 'Siap dicentang', 'var(--info)'], ['checked', 'Sudah dicentang', 'var(--ok)'], ['all', 'Semua', '']];
     let mifFilter = ''; // '' = semua MIF
     let data = null, tab = 'scanned', busy = false, loadingP = null, syncedAt = null, lastErr = '', lastMsg = '';
     let selectMode = false, lastRows = [];
     const picked = new Set(); // key carton yang dipilih (mode pilih)
-    // dibuka dari QR container stuffing (?ck=1): langsung buka modal ceklis
+    // dibuka dari QR container stuffing (?ck=1): langsung buka modal centang
     let autoOpen = new URLSearchParams(location.search).get('ck') === '1';
 
     function alertMsg(id, msg) { const a = $(id); a.querySelector('[data-msg]').textContent = msg || ''; a.hidden = !msg; }
@@ -349,7 +349,9 @@
     const poText = p => `OP ${p.OP} · ${p.POno}`;
     // Qty "aktual/plan" (pcs / pcsp); disorot kalau aktual tidak sama dengan plan.
     const qty = (a, p) => { a = Number(a) || 0; p = Number(p) || 0; return !p ? `${a}` : `<span class="${a === p ? '' : 'ck-miss'}">${a}/${p}</span>`; };
-    const pickable = c => !!c && !data.locked && (c.state === 'scanned' || c.state === 'checked');
+    // centang milik akun pos security lain (cekby, data.me = akun yang login): hanya bisa dilihat, tidak bisa dibatalkan
+    const foreign = c => !!c && c.state === 'checked' && !!c.cekby && !!data.me && String(c.cekby).toLowerCase() !== String(data.me).toLowerCase();
+    const pickable = c => !!c && !data.locked && (c.state === 'scanned' || c.state === 'checked') && !foreign(c);
     const qrSheet = document.getElementById('ckQrSheet');
     const lockBody = () => document.body.classList.toggle('sg-noscroll', !modal.hidden || !detail.hidden || (qrSheet && !qrSheet.hidden));
 
@@ -359,7 +361,7 @@
         const undo = /batal/i.test(yesLabel || '');
         return window.sgConfirm(msg, {
             html: true, okText: yesLabel || 'Ya',
-            title: undo ? 'Batalkan ceklis carton?' : 'Ceklis carton masuk container?',
+            title: undo ? 'Batalkan centang carton?' : 'Centang carton masuk container?',
             type: undo ? 'warning' : 'question',
         });
     }
@@ -409,7 +411,7 @@
         }).join('');
         modal.querySelector('[data-sync]').textContent = syncedAt ? 'diperbarui ' + syncedAt.toTimeString().slice(0, 5) : '';
         $('ckOpen').disabled = !n.all;
-        sec.querySelector('[data-open-label]').textContent = locked ? 'Lihat ceklis carton' : (n.scanned ? `Buka ceklis carton (${n.scanned} siap)` : 'Buka ceklis carton');
+        sec.querySelector('[data-open-label]').textContent = locked ? 'Lihat centang carton' : (n.scanned ? `Buka centang carton (${n.scanned} siap)` : 'Buka centang carton');
         if (!modal.hidden) renderGrid();
     }
 
@@ -455,23 +457,23 @@
                     <span class="ck-group__prog"><span class="ck-bar"><span style="width:${pg.total ? Math.round(pg.done / pg.total * 100) : 0}%"></span></span>${pg.done}/${pg.total}</span></div>`;
             }
             return head + tileHtml(c, locked);
-        }).join('') : `<div class="ck-empty">${q ? 'Tidak ada carton yang cocok.' : (tab === 'scanned' ? 'Belum ada carton yang discan tim stuffing.' : 'Tidak ada carton.')}</div>`;
+        }).join('') : `<div class="ck-empty">${q ? 'Tidak ada carton yang cocok.' : (tab === 'scanned' ? 'Belum ada carton yang di-scan tim stuffing.' : 'Tidak ada carton.')}</div>`;
         const all = $('ckAll');
         all.hidden = locked || !n.scanned || selectMode;
-        all.textContent = `Ceklis semua yang sudah discan${mifFilter ? ' MIF ' + mifFilter : ''} (${n.scanned} carton)`;
+        all.textContent = `Centang semua yang sudah di-scan${mifFilter ? ' MIF ' + mifFilter : ''} (${n.scanned} carton)`;
         if (locked && selectMode) selectMode = false;
         $('ckSelect').hidden = locked;
         renderSel();
     }
 
     // tile carton (susunan seperti tile daftar carton menu Shipment Packing List):
-    // nomor, MIF / jenis / qty, warna, size, status bertitik + waktu; tombol ceklis di pojok
+    // nomor, MIF / jenis / qty, warna, size, status bertitik + waktu; tombol centang di pojok
     const ICON_COLOR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="10" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/><circle cx="15.5" cy="10" r="1.3"/><path d="M12 21a3 3 0 0 1 0-6h1.5a2 2 0 0 0 0-4"/></svg>';
     const ICON_SIZE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 15l12-12 6 6-12 12z"/><path d="M7 11l2 2M10 8l2 2M13 5l2 2"/></svg>';
     function tileHtml(c, locked) {
         const kind = c.type === 'bundle' ? `Besar·${(c.members || []).length}` : (c.type === 'mix' ? 'Mix' : '');
         const when = c.state === 'scanned' ? time(c.cekdate1) : (c.cekdate2 ? time(c.cekdate2) : '');
-        const markable = !locked && (c.state === 'scanned' || c.state === 'checked');
+        const markable = !locked && (c.state === 'scanned' || c.state === 'checked') && !foreign(c);
         const pos = c.pos || [];
         const colors = (c.colors || []).join(', ');
         const sizes = (c.sizes || []).map(z => `${z.label}:${z.qty}`).join(' ');
@@ -484,24 +486,24 @@
                 ${c.type === 'mix' && pos.length ? `<span class="ck-tile__line">${esc(pos.map(poText).join(' / '))}</span>` : ''}
                 ${colors ? `<span class="ck-tile__line">${ICON_COLOR}<span>${esc(colors)}</span></span>` : ''}
                 ${sizes ? `<span class="ck-tile__line">${ICON_SIZE}<span>${esc(sizes)}</span></span>` : ''}
-                <span class="ck-tile__st">${STATE[c.state]}${when ? ' · ' + when : ''}</span>
-                <button type="button" class="ck-mark" data-mark ${markable ? '' : 'disabled'} aria-label="${c.state === 'scanned' ? 'Ceklis' : 'Batalkan ceklis'} carton ${esc(c.carton)}">${CHECK_ICON}</button>
+                <span class="ck-tile__st">${STATE[c.state]}${when ? ' · ' + when : ''}${c.state === 'checked' && c.cekby ? ' · ' + esc(c.cekby) : ''}</span>
+                <button type="button" class="ck-mark" data-mark ${markable ? '' : 'disabled'} aria-label="${c.state === 'scanned' ? 'Centang' : 'Batalkan centang'} carton ${esc(c.carton)}">${CHECK_ICON}</button>
             </div>`;
     }
 
-    // ---------- mode pilih: ceklis / batal ceklis massal ----------
+    // ---------- mode pilih: centang / batal centang massal ----------
     function renderSel() {
         modal.classList.toggle('is-select', selectMode);
         $('ckSelect').setAttribute('aria-pressed', String(selectMode));
         $('ckSelBar').hidden = !selectMode;
         if (!selectMode) return;
         const list = [...picked].map(cartonBy).filter(Boolean);
-        const toCheck = list.filter(c => c.state === 'scanned'), toUncheck = list.filter(c => c.state === 'checked');
+        const toCheck = list.filter(c => c.state === 'scanned'), toUncheck = list.filter(c => c.state === 'checked' && !foreign(c));
         $('ckSelInfo').textContent = list.length ? `${list.length} carton dipilih` : 'Ketuk carton untuk memilih';
         $('ckSelCheck').hidden = !toCheck.length;
-        $('ckSelCheck').textContent = `Ceklis ${toCheck.length} carton`;
+        $('ckSelCheck').textContent = `Centang ${toCheck.length} carton`;
         $('ckSelUncheck').hidden = !toUncheck.length;
-        $('ckSelUncheck').textContent = `Batalkan ceklis ${toUncheck.length}`;
+        $('ckSelUncheck').textContent = `Batalkan centang ${toUncheck.length}`;
         const visible = lastRows.filter(pickable);
         $('ckSelAll').disabled = !visible.length;
         $('ckSelAll').textContent = visible.length && visible.every(c => picked.has(c.key)) ? 'Batal pilih yang tampil' : `Pilih semua yang tampil (${visible.length})`;
@@ -515,40 +517,41 @@
     function pickTile(c) {
         if (!pickable(c)) {
             return alertMsg('ckAlert', c && c.state === 'pending'
-                ? `Carton ${c.carton} belum discan / diproses tim stuffing, belum bisa dipilih.` : 'Carton ini tidak bisa diubah.');
+                ? `Carton ${c.carton} belum di-scan / diproses tim stuffing, belum bisa dipilih.` : 'Carton ini tidak bisa diubah.');
         }
         alertMsg('ckAlert', '');
         picked.has(c.key) ? picked.delete(c.key) : picked.add(c.key);
         renderGrid();
     }
     async function saveMany(check) {
-        const list = [...picked].map(cartonBy).filter(c => c && c.state === (check ? 'scanned' : 'checked'));
+        const list = [...picked].map(cartonBy).filter(c => c && c.state === (check ? 'scanned' : 'checked') && !foreign(c));
         if (!list.length || busy) return;
         const pcs = list.reduce((a, c) => a + (Number(c.pcs) || 0), 0);
         const names = list.slice(0, 12).map(c => esc(c.carton)).join(', ') + (list.length > 12 ? ` dan ${list.length - 12} lainnya` : '');
         const ok = await ask(check
-            ? `Ceklis <b>${list.length} carton</b> (${pcs} pcs) sudah masuk container?<br><small>${names}</small>`
-            : `Batalkan ceklis <b>${list.length} carton</b>? Carton kembali tercatat belum masuk container.<br><small>${names}</small>`,
-            check ? `Ya, ceklis ${list.length}` : `Ya, batalkan ${list.length}`);
+            ? `Centang <b>${list.length} carton</b> (${pcs} pcs) sudah masuk container?<br><small>${names}</small>`
+            : `Batalkan centang <b>${list.length} carton</b>? Carton kembali tercatat belum masuk container.<br><small>${names}</small>`,
+            check ? `Ya, centang ${list.length}` : `Ya, batalkan ${list.length}`);
         if (!ok) return;
         if (await save({ keys: list.map(c => c.key), checked: check ? 1 : 0 }, null)) {
-            scanMsg('ok', esc(lastMsg || `${list.length} carton ${check ? 'diceklis' : 'dibatalkan'}.`));
+            scanMsg('ok', esc(lastMsg || `${list.length} carton ${check ? 'dicentang' : 'dibatalkan'}.`));
             setSelect(false);
         }
     }
 
     const cartonBy = key => (data?.cartons || []).find(c => c.key === key);
 
-    // ---------- ceklis (selalu konfirmasi) ----------
+    // ---------- centang (selalu konfirmasi) ----------
     async function toggle(c, tile) {
         if (!c || busy || data.locked) return;
-        if (c.state === 'pending') return alertMsg('ckAlert', `Carton ${c.carton} belum discan / diproses tim stuffing, belum bisa diceklis.`);
+        if (c.state === 'pending') return alertMsg('ckAlert', `Carton ${c.carton} belum di-scan / diproses tim stuffing, belum bisa dicentang.`);
         if (c.state !== 'scanned' && c.state !== 'checked') return;
+        if (foreign(c)) return alertMsg('ckAlert', `Carton ${c.carton} dicentang ${c.cekby}. Hanya akun ${c.cekby} yang bisa membatalkan.`);
         const check = c.state === 'scanned';
         const ok = await ask(check
-            ? `Ceklis carton <b>${esc(c.carton)}</b> (${qty(c.pcs, c.pcsp)} pcs) sudah masuk container?`
-            : `Batalkan ceklis carton <b>${esc(c.carton)}</b>? Carton kembali tercatat belum masuk container.`,
-            check ? 'Ya, ceklis' : 'Ya, batalkan');
+            ? `Centang carton <b>${esc(c.carton)}</b> (${qty(c.pcs, c.pcsp)} pcs) sudah masuk container?`
+            : `Batalkan centang carton <b>${esc(c.carton)}</b>? Carton kembali tercatat belum masuk container.`,
+            check ? 'Ya, centang' : 'Ya, batalkan');
         if (!ok) return false;
         return save({ keys: [c.key], checked: check ? 1 : 0 }, tile);
     }
@@ -565,7 +568,7 @@
         try {
             const res = await fetch(sec.dataset.checkUrl, { method: 'POST', headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' }, body: fd });
             const json = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(json.message || 'Ceklis gagal disimpan.');
+            if (!res.ok) throw new Error(json.message || 'Centang gagal disimpan.');
             lastMsg = json.message || '';
             okSave = true;
         } catch (e) {
@@ -604,7 +607,7 @@
                     ${d.nw || d.gw ? `<dt>NW / GW</dt><dd>${d.nw ?? '-'} / ${d.gw ?? '-'} kg</dd>` : ''}
                     ${d.dim ? `<dt>Ukuran</dt><dd>${esc(d.dim)}</dd>` : ''}
                     <dt>Discan stuffing</dt><dd>${dt(d.cekdate1)}</dd>
-                    <dt>Diceklis security</dt><dd>${dt(d.cekdate2)}</dd>
+                    <dt>Dicentang security</dt><dd>${dt(d.cekdate2)}${(cartonBy(c.key) || c).cekby ? ' · ' + esc((cartonBy(c.key) || c).cekby) : ''}</dd>
                 </dl>
                 ${(d.lines || []).map(l => `<div class="ck-line" style="margin-bottom:var(--space-2)">
                     <div class="ck-line__head">${esc(l.color || '-')}${l.secsz ? ' · ' + esc(l.secsz) : ''}${l.source ? ` <span style="font-size:11px;font-weight:600;border-radius:999px;padding:1px 8px;background:${l.is_cmt ? '#ede9fe' : '#f1f5f9'};color:${l.is_cmt ? '#5b21b6' : '#475569'};">${l.is_cmt ? 'Subkon ' : ''}${esc(l.source)}</span>` : ''} <span class="ck-line__sub">· ${qty(l.pcs, l.pcsp)} pcs${d.type === 'bundle' ? ' · ctn ' + esc(l.carton) : ''}</span></div>
@@ -614,10 +617,11 @@
             const locked = !!data.locked;
             const fresh = cartonBy(c.key) || c;
             $('ckDetAction').innerHTML = locked
-                ? '<p class="ck-line__sub" style="margin:0;text-align:center">Container sudah keluar MIF -- ceklis hanya bisa dilihat.</p>'
-                : fresh.state === 'scanned' ? '<button type="button" class="sg-btn sg-btn--primary sg-btn--lg sg-btn--block" data-det-toggle>Ceklis masuk container</button>'
-                : fresh.state === 'checked' ? '<button type="button" class="sg-btn sg-btn--danger sg-btn--lg sg-btn--block" data-det-toggle>Batalkan ceklis</button>'
-                : fresh.state === 'pending' ? '<p class="ck-line__sub" style="margin:0;text-align:center">Belum discan / diproses tim stuffing -- belum bisa diceklis.</p>' : '';
+                ? '<p class="ck-line__sub" style="margin:0;text-align:center">Container sudah keluar MIF -- centang hanya bisa dilihat.</p>'
+                : fresh.state === 'scanned' ? '<button type="button" class="sg-btn sg-btn--primary sg-btn--lg sg-btn--block" data-det-toggle>Centang masuk container</button>'
+                : fresh.state === 'checked' && foreign(fresh) ? `<p class="ck-line__sub" style="margin:0;text-align:center">Dicentang ${esc(fresh.cekby)} -- hanya ${esc(fresh.cekby)} yang bisa membatalkan.</p>`
+                : fresh.state === 'checked' ? '<button type="button" class="sg-btn sg-btn--danger sg-btn--lg sg-btn--block" data-det-toggle>Batalkan centang</button>'
+                : fresh.state === 'pending' ? '<p class="ck-line__sub" style="margin:0;text-align:center">Belum di-scan / diproses tim stuffing -- belum bisa dicentang.</p>' : '';
             const btn = $('ckDetAction').querySelector('[data-det-toggle]');
             if (btn) btn.addEventListener('click', async () => {
                 if (await toggle(cartonBy(c.key) || c, null)) closeDetail();
@@ -645,7 +649,7 @@
     }
     function closeModal() { modal.hidden = true; selectMode = false; picked.clear(); lockBody(); }
 
-    // ---------- scan barcode carton -> ceklis langsung (tanpa konfirmasi: scan = konfirmasi) ----------
+    // ---------- scan barcode carton -> centang langsung (tanpa konfirmasi: scan = konfirmasi) ----------
     let audio = null;
     function beep(ok) {
         try {
@@ -683,13 +687,13 @@
             return scanMsg('err', m ? `<b>${esc(raw)}</b> adalah isi Carton Besar <b>${esc(m.carton)}</b> -- scan barcode carton besarnya.`
                 : `Barcode <b>${esc(raw)}</b> tidak ada di container ini.`);
         }
-        if (data.locked) return scanMsg('err', 'Container sudah keluar MIF -- ceklis terkunci.');
-        if (c.state === 'pending') return scanMsg('err', `Carton <b>${esc(c.carton)}</b> belum discan tim stuffing.`, c.key);
-        if (DONE.includes(c.state)) return scanMsg('info', `Carton <b>${esc(c.carton)}</b> sudah diceklis${c.cekdate2 ? ' jam ' + time(c.cekdate2) : ''}.`, c.key);
+        if (data.locked) return scanMsg('err', 'Container sudah keluar MIF -- centang terkunci.');
+        if (c.state === 'pending') return scanMsg('err', `Carton <b>${esc(c.carton)}</b> belum di-scan tim stuffing.`, c.key);
+        if (DONE.includes(c.state)) return scanMsg('info', `Carton <b>${esc(c.carton)}</b> sudah dicentang${c.cekdate2 ? ' jam ' + time(c.cekdate2) : ''}.`, c.key);
         if (await save({ keys: [c.key], checked: 1 }, null)) {
             scanMsg('ok', `Carton <b>${esc(c.carton)}</b> ✓ masuk container (${qty(c.pcs, c.pcsp)} pcs).`, c.key);
         } else {
-            scanMsg('err', esc(lastErr || 'Ceklis gagal disimpan.'));
+            scanMsg('err', esc(lastErr || 'Centang gagal disimpan.'));
         }
     }
     async function drainScans() {
@@ -790,7 +794,7 @@
         renderGrid();
         (window.sgHandleScan || window.sgCartonScan)(v);
     });
-    // lingkaran pojok = ceklis cepat; bagian lain tile = detail isi carton
+    // lingkaran pojok = centang cepat; bagian lain tile = detail isi carton
     $('ckGrid').addEventListener('click', e => {
         const tile = e.target.closest('.ck-tile');
         if (!tile) return;
@@ -819,11 +823,11 @@
     $('ckAll').addEventListener('click', async () => {
         const targets = data.cartons.filter(c => inMif(c) && c.state === 'scanned');
         const n = targets.length;
-        if (!n || !(await ask(`Ceklis <b>${n} carton</b>${mifFilter ? ' <b>MIF ' + esc(mifFilter) + '</b>' : ''} yang sudah discan tim stuffing sebagai sudah masuk container?`, 'Ya, ceklis semua'))) return;
+        if (!n || !(await ask(`Centang <b>${n} carton</b>${mifFilter ? ' <b>MIF ' + esc(mifFilter) + '</b>' : ''} yang sudah di-scan tim stuffing sebagai sudah masuk container?`, 'Ya, centang semua'))) return;
         save(mifFilter ? { keys: targets.map(c => c.key), checked: 1 } : { all: 1, checked: 1 });
     });
     // realtime (index.blade.php): dicolek websocket saat carton container ini berubah -- scan tim
-    // stuffing / ceklis dari HP security lain. Dilewati selagi menyimpan; load() sudah anti dobel.
+    // stuffing / centang dari HP security lain. Dilewati selagi menyimpan; load() sudah anti dobel.
     window.sgCartonsReload = () => { if (!busy) load(); };
     load();
 })();

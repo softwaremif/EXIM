@@ -1,11 +1,11 @@
 {{-- Satu petugas dari scan ID card (QR berisi NRK) atau cari nama / NRK di dialog yang sama. Pakai: @include('...person-slot', ['name' => 'gate_escort_nrk', 'label' => 'Pengawal', 'person' => $obj, 'required' => false]) --}}
 @php
     $nrk = $person->karid ?? null;
-    $meta = 'Scan QR code di ID card atau cari nama / NRK';
+    $meta = 'Scan QR code di ID card';
     if ($nrk) {
         $meta = 'NRK ' . $nrk . (!empty($person->depnm) ? ' · ' . $person->depnm : '');
     } elseif ($person) {
-        $meta = 'Data lama tanpa NRK · scan / cari ulang';
+        $meta = 'Data lama tanpa NRK · scan ulang';
     }
 @endphp
 <div class="sg-field" data-field="{{ $name }}">
@@ -18,7 +18,7 @@
             <small data-person-meta>{{ $meta }}</small>
         </span>
         <button type="button" class="sg-btn" data-person-scan aria-describedby="lbl-{{ $name }}">
-            @include('menu.exim-export.security.partials.icon', ['name' => 'qr'])<span data-person-btn>{{ $nrk ? 'Ganti' : 'Scan / cari' }}</span>
+            @include('menu.exim-export.security.partials.icon', ['name' => 'qr'])<span data-person-btn>{{ $nrk ? 'Ganti' : 'Scan' }}</span>
         </button>
     </div>
     <span class="sg-hint" hidden></span>

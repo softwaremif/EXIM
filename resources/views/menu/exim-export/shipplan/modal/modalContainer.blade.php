@@ -67,6 +67,17 @@
                 #modalCreateContainer .mc-sync-buyer:disabled { opacity: .6; cursor: wait; }
                 #modalCreateContainer .mc-sync-buyer.is-busy i { animation: mcSpin 1s linear infinite; }
                 @keyframes mcSpin { to { transform: rotate(360deg); } }
+                /* lokasi container (cont.mif_tiba: 1, 2, gabungan 12 / 21), lihat window.mcMif di bawah */
+                #modalCreateContainer .mc-mif-group .mc-choice { background: #fff; }
+                #modalCreateContainer .mc-mif-group .mc-choice.is-active { border-color: #2F6FED; background: #EAF2FF; color: #2F6FED; }
+                #modalCreateContainer .mc-mif-group.is-invalid .mc-choice { border-color: #F04438; }
+                #modalCreateContainer .mc-mif-first { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #F9FAFB; border: 1px dashed #D0D5DD; }
+                #modalCreateContainer .mc-mif-first[hidden] { display: none; }
+                #modalCreateContainer .mc-mif-first__label { font-size: 13px; font-weight: 600; color: #344054; white-space: nowrap; }
+                #modalCreateContainer .mc-mif-first .mc-mif-group { flex: 1 1 220px; }
+                #modalCreateContainer .mc-mif-hint { margin-top: 6px; }
+                #modalCreateContainer .mc-mif-hint.is-error { color: #D92D20; font-weight: 600; }
+                #modalCreateContainer .mc-req { color: #D92D20; }
             </style>
             <div class="mc-header">
                 <div class="mc-header-icon"><i class="bi bi-box-seam"></i></div>
@@ -341,6 +352,26 @@
             <div class="col-md-6">
                 <label class="mc-label"><i class="bi bi-truck"></i> Vessel Name</label>
                 <input type="text" class="mc-input" data-field="vessname" placeholder="cth. Rotterdam, Belanda">
+            </div>
+
+            {{-- lokasi container (cont.mif_tiba), wajib untuk container yang belum tiba; Gabungan wajib memilih tiba pertama.
+                 Hanya input EXIM (tidak membaca data Packing), diatur window.mcMif --}}
+            <div class="col-12 mc-mif-field">
+                <label class="mc-label"><i class="bi bi-geo-alt"></i> Lokasi container <span class="mc-req">*</span></label>
+                <input type="hidden" data-field="mif_tiba">
+                <div class="mc-choice-group mc-mif-group" data-mif-mode>
+                    <button type="button" class="mc-choice" data-mode="1">MIF 1</button>
+                    <button type="button" class="mc-choice" data-mode="2">MIF 2</button>
+                    <button type="button" class="mc-choice" data-mode="mix">Gabungan MIF 1 + MIF 2</button>
+                </div>
+                <div class="mc-mif-first" hidden>
+                    <span class="mc-mif-first__label">Tiba pertama di <span class="mc-req">*</span></span>
+                    <div class="mc-choice-group mc-mif-group" data-mif-first>
+                        <button type="button" class="mc-choice" data-first="1">MIF 1</button>
+                        <button type="button" class="mc-choice" data-first="2">MIF 2</button>
+                    </div>
+                </div>
+                <div class="form-text mc-mif-hint"></div>
             </div>
 
             <div class="col-md-6 d-none" id="volumeContainer">
@@ -623,3 +654,129 @@
 
 <!-- tooltip detail carton, muncul saat hover kotak -->
 <div id="cpTooltip" class="cp-tooltip d-none"></div>
+
+<script>
+    /**
+     * Lokasi container (cont.mif_tiba), wajib untuk container yang belum tiba di gate. Hanya input EXIM:
+     *   MIF 1 -> 1, MIF 2 -> 2, Gabungan MIF 1 + MIF 2 -> wajib pilih tiba pertama: 12 (MIF 1 lalu MIF 2) / 21 (MIF 2 lalu MIF 1).
+     * Lanjutan gabungan dicatat Security lewat Pindah MIF. Dipakai index & detail_ship: panggil mcMif.setData(detail_json)
+     * sebelum kartu container dibuat; kartu baru dipasang otomatis (MutationObserver), submit ditahan kalau belum lengkap.
+     */
+    window.mcMif = (function() {
+        let ready = false;
+        let arrived = {};       // contpk => true (sudah tiba di gate, tidak wajib)
+        const listEl = document.getElementById('containerList');
+        const other = m => (m === '1' ? '2' : '1');
+
+        // mode tampilan dari nilai tersimpan: '1' / '2' / 'mix'
+        function modeOf(field) {
+            const v = field.querySelector('[data-field="mif_tiba"]').value;
+            if (v === '1' || v === '2') return v;
+            if (v === '12' || v === '21') return 'mix';
+            return field.dataset.mode || '';
+        }
+
+        function paint(card) {
+            const field = card.querySelector('.mc-mif-field');
+            if (!field) return;
+            const v = field.querySelector('[data-field="mif_tiba"]').value;
+            const mode = modeOf(field);
+            const first = v.length === 2 ? v[0] : '';
+            field.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('is-active', b.dataset.mode === mode));
+            field.querySelectorAll('[data-first]').forEach(b => b.classList.toggle('is-active', b.dataset.first === first));
+            field.querySelector('.mc-mif-first').hidden = mode !== 'mix';
+            field.querySelectorAll('.mc-mif-group').forEach(g => g.classList.remove('is-invalid'));
+            const hint = field.querySelector('.mc-mif-hint');
+            hint.classList.remove('is-error');
+            if (mode === 'mix' && first) {
+                hint.textContent = `Rute: tiba di MIF ${first} → lanjut muat ke MIF ${other(first)} (Pindah MIF di Security).`;
+            } else if (mode === 'mix') {
+                hint.textContent = 'Pilih MIF tempat container tiba pertama kali.';
+            } else if (mode) {
+                hint.textContent = `Security pos MIF ${mode} menunggu container ini.`;
+            } else if (arrived[card.dataset.contpk]) {
+                hint.textContent = 'Container sudah tiba di gate, lokasi boleh dikosongkan.';
+            } else {
+                hint.textContent = 'Wajib dipilih.';
+            }
+        }
+
+        function initCard(card) {
+            const field = card.querySelector('.mc-mif-field');
+            if (!field || field.dataset.init) return;
+            field.dataset.init = '1';
+            if (!ready) {
+                // kolom cont.mif_tiba belum ada: pilihan disembunyikan & tidak ikut terkirim
+                field.classList.add('d-none');
+                field.querySelector('[data-field="mif_tiba"]').disabled = true;
+                return;
+            }
+            paint(card);
+        }
+
+        // kartu di tab 1 yang lokasinya belum lengkap (container yang sudah tiba dilewati)
+        function missingCards() {
+            if (!ready || !listEl) return [];
+            return Array.from(listEl.querySelectorAll('.container-item')).filter(card => {
+                const input = card.querySelector('.mc-mif-field [data-field="mif_tiba"]');
+                return input && !input.disabled && !input.value && !arrived[card.dataset.contpk];
+            });
+        }
+
+        document.addEventListener('click', function(e) {
+            const btn = e.target.closest('#modalCreateContainer .mc-mif-field [data-mode], #modalCreateContainer .mc-mif-field [data-first]');
+            if (!btn) return;
+            const field = btn.closest('.mc-mif-field');
+            const input = field.querySelector('[data-field="mif_tiba"]');
+            if (btn.dataset.mode) {
+                field.dataset.mode = btn.dataset.mode;
+                // Gabungan: tiba pertama dipilih terpisah (nilai lama gabungan dipertahankan)
+                if (btn.dataset.mode !== 'mix') input.value = btn.dataset.mode;
+                else if (input.value.length !== 2) input.value = '';
+            } else {
+                field.dataset.mode = 'mix';
+                input.value = btn.dataset.first + other(btn.dataset.first);
+            }
+            paint(btn.closest('.container-item'));
+        });
+
+        if (listEl) {
+            new MutationObserver(muts => muts.forEach(m => m.addedNodes.forEach(n => {
+                if (n.nodeType === 1 && n.classList.contains('container-item')) initCard(n);
+            }))).observe(listEl, { childList: true });
+        }
+
+        // dijalankan sebelum handler submit halaman (fase capture): tahan simpan kalau lokasi belum lengkap
+        document.addEventListener('submit', function(e) {
+            if (e.target.id !== 'formCreateContainer') return;
+            const missing = missingCards();
+            if (!missing.length) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            missing.forEach(card => {
+                const field = card.querySelector('.mc-mif-field');
+                const mix = modeOf(field) === 'mix';
+                field.querySelector(mix ? '[data-mif-first]' : '[data-mif-mode]').classList.add('is-invalid');
+                const hint = field.querySelector('.mc-mif-hint');
+                hint.classList.add('is-error');
+                hint.textContent = mix ? 'Gabungan: pilih tiba pertama di MIF 1 atau MIF 2.' : 'Pilih lokasi: MIF 1, MIF 2, atau Gabungan.';
+            });
+            const tab = document.querySelector('#mcTabs .mc-tab[data-tab="shipplan"]');
+            if (tab && !tab.classList.contains('active') && !tab.disabled) tab.click();
+            setTimeout(() => missing[0].scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+            const nums = missing.map(card => card.querySelector('.container-badge-num')?.textContent).filter(Boolean);
+            const msg = `Lengkapi lokasi container #${nums.join(', #')} (MIF 1 / MIF 2 / Gabungan + tiba pertama).`;
+            if (typeof showToast === 'function') showToast(msg, 'error');
+        }, true);
+
+        return {
+            setData(data) {
+                ready = !!(data && data.mif_ready);
+                arrived = {};
+                ((data && data.containers) || []).forEach(c => {
+                    if (c.arrived) arrived[String(c.contpk)] = true;
+                });
+            },
+        };
+    })();
+</script>

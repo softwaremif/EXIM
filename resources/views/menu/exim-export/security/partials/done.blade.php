@@ -3,8 +3,11 @@
     $media = fn($f) => $f ? asset('public/upload/gate/' . $s->contpk . '/' . $f) : null;
     $deltaClass = '';
     $deltaText = null;
+    // gate in = jam Catat jam tiba (gate_arrive_at); data lama tanpa jam tiba: jam Simpan pemeriksaan (actcontdate).
+    // Selisih ECA & lama di area dihitung dari jam gate in ini.
+    $actualAt = $s->arrive_at ?: $s->arrived_at;
     if ($s->eta) {
-        $days = $s->eta->diffInDays($s->arrived_at->copy()->startOfDay(), false);
+        $days = $s->eta->diffInDays($actualAt->copy()->startOfDay(), false);
         if ($days > 0) {
             [$deltaClass, $deltaText] = ['is-late', $days . ' hari setelah ECA ' . $s->eta->isoFormat('D MMM')];
         } elseif ($days < 0) {
@@ -21,7 +24,7 @@
     $outLocked = !$signReady || (!$rejected && (!$stuffReady || !$outReady));
     $stay = null;
     if ($s->departed_at) {
-        $mins = $s->arrived_at->diffInMinutes($s->departed_at);
+        $mins = $actualAt->diffInMinutes($s->departed_at);
         $stay = ($mins >= 60 ? intdiv($mins, 60) . ' jam ' : '') . ($mins % 60) . ' menit di area';
     }
     // kode => [pertanyaan, jawaban aman, bagian, kelompok]
@@ -52,8 +55,26 @@
         </li>
     @endforeach
 </ol>
-{{-- ?sp= (pilih SP ceklis carton truk LCL) membuka tab Muat; ?tab= membuka tab tertentu (mis. out dari halaman Pintu) --}}
-<div class="sg-main" id="doneMain" data-start-tab="{{ !$s->departed_at && array_key_exists((string) request('tab'), $tabs) ? request('tab') : ($s->departed_at && !request()->filled('sp') ? 'in' : 'load') }}">
+{{-- ?sp= (pilih SP centang carton truk LCL) membuka tab Muat; ?tab= membuka tab tertentu (mis. out dari halaman Pintu) --}}
+@php
+    // pindah MIF belum diterima MIF tujuan / container di MIF lain: muat, seal & gate out terkunci untuk akun ini
+    // (GateController::ensureProcessable)
+    $inTransit = !$s->departed_at && !empty($s->stuffing) && $s->stuffing->transit;
+    $otherMif = !$inTransit && !empty($s->process_locked);
+    $atMif = $s->stuffing->mif ?? null;
+@endphp
+<div class="sg-main" id="doneMain" data-locked="{{ $inTransit || $otherMif ? 1 : 0 }}" data-start-tab="{{ !$s->departed_at && array_key_exists((string) request('tab'), $tabs) ? request('tab') : ($s->departed_at && !request()->filled('sp') ? 'in' : 'load') }}">
+    @if ($inTransit)
+        <div class="sg-alert sg-alert--warn" role="status">
+            @include('menu.exim-export.security.partials.icon', ['name' => 'truck'])
+            <div><strong>Dalam perjalanan ke MIF {{ $s->stuffing->last->tujuan_mif }}</strong>Security MIF {{ $s->stuffing->last->tujuan_mif }} harus menekan <b>Terima kedatangan</b> di tab Muat (Lokasi stuffing). Sampai diterima, data muat, seal, centang carton dan catat keluar terkunci.</div>
+        </div>
+    @elseif ($otherMif)
+        <div class="sg-alert" role="status">
+            @include('menu.exim-export.security.partials.icon', ['name' => 'info'])
+            <div><strong>Container ada di MIF {{ $atMif }}</strong>Muat, centang carton, seal dan gate out dicatat oleh security MIF {{ $atMif }} (factory terakhir). Akun ini hanya bisa melihat.</div>
+        </div>
+    @endif
     @unless ($ready)
         <div class="sg-alert sg-alert--warn" role="status">
             @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])
@@ -63,7 +84,7 @@
     @if (request('saved'))
         <div class="sg-alert sg-alert--ok" role="status">
             @include('menu.exim-export.security.partials.icon', ['name' => 'check'])
-            <div><strong>Kedatangan tersimpan</strong>Jam kedatangan sudah tercatat di shipment plan {{ $s->idship }}.</div>
+            <div><strong>Pemeriksaan tersimpan</strong>Jam gate in sudah tercatat di shipment plan {{ $s->idship }}.</div>
         </div>
     @endif
     @if (request('edited'))
@@ -94,13 +115,20 @@
 
     {{-- tab 1: gate in --}}
     <div class="sg-panel" id="panel-in" data-panel="in" role="tabpanel">
+    {{-- Gate in = jam Catat jam tiba (cont.gate_arrive_at; data lama tanpa jam tiba: jam pemeriksaan);
+         Jam pemeriksaan = jam Simpan pemeriksaan (cont.actcontdate) --}}
     <div class="sg-arrival">
-        <span class="sg-arrival__label">Actual arrival</span>
-        <span class="sg-arrival__time">{{ $s->arrived_at->format('H:i') }}</span>
-        <span class="sg-arrival__date">{{ $s->arrived_at->isoFormat('dddd, D MMM YYYY') }}</span>
+        <span class="sg-arrival__label">Gate in</span>
+        <span class="sg-arrival__time">{{ $actualAt->format('H:i') }}</span>
+        <span class="sg-arrival__date">{{ $actualAt->isoFormat('dddd, D MMM YYYY') }}{{ $s->arrive_guard ? ' · ' . $s->arrive_guard['nama'] : '' }}</span>
         @if ($deltaText)
             <span class="sg-arrival__delta {{ $deltaClass }}">@include('menu.exim-export.security.partials.icon', ['name' => 'clock']){{ $deltaText }}</span>
         @endif
+        <div class="sg-arrival__out">
+            <span class="sg-arrival__label">Jam pemeriksaan</span>
+            <span class="sg-arrival__time sg-arrival__time--sm">{{ $s->arrived_at->format('H:i') }}</span>
+            <span class="sg-arrival__date">{{ $s->arrived_at->isoFormat('dddd, D MMM YYYY') }}</span>
+        </div>
         @if ($s->departed_at)
             <div class="sg-arrival__out">
                 <span class="sg-arrival__label">Keluar MIF</span>
@@ -130,7 +158,7 @@
             <dt>No. seal</dt><dd class="sg-mono">{{ $s->noseal ?: '-' }}</dd>
             <dt>Shipment</dt><dd class="sg-mono">{{ $s->idship }}</dd>
             <dt>Buyer</dt><dd>{{ $s->buyer ?: '-' }}</dd>
-            <dt>Plat</dt><dd class="sg-mono">{{ $s->nopol ?: '-' }}</dd>
+            <dt>Pelat</dt><dd class="sg-mono">{{ $s->nopol ?: '-' }}</dd>
             @if ($ready)
                 <dt>Angkutan</dt><dd>{{ ($s->gate_transporter ?: $s->fwdnm) ?: '-' }}</dd>
                 <dt>Ekspedisi</dt><dd>{{ ($s->ekspedisinm ?? null) ?: '-' }}</dd>
@@ -152,6 +180,14 @@
                     @else
                         -
                     @endif
+                </dd>
+            @endif
+            @if ($s->arrive_guard_nrk)
+                {{-- security yang menyatakan container datang (tombol Catat jam tiba) --}}
+                <dt>Pencatat jam tiba</dt>
+                <dd>{{ $s->arrive_guard['nama'] ?? 'NRK ' . $s->arrive_guard_nrk }}
+                    @if ($s->arrive_guard)<span class="sg-person__sub">{{ \App\Http\Controllers\Security\GateController::personMeta($s->arrive_guard) }}</span>@endif
+                    @if ($s->arrive_at)<span class="sg-person__sub">Jam tiba {{ $s->arrive_at->isoFormat('HH:mm, D MMM') }}</span>@endif
                 </dd>
             @endif
             @if ($inGuardsReady ?? false)
@@ -247,165 +283,18 @@
     @endif
     </div>
 
-    {{-- tab 2: muat -- lokasi stuffing (factory & pintu), lalu ceklis carton masuk container (data di Packing List) --}}
+    {{-- tab 2: muat -- lokasi stuffing (factory & pintu), data muat, lalu centang carton (paling bawah, setelah blok tab di bawah) --}}
     @if (!$rejected && !empty($s->stuffing))
         @include('menu.exim-export.security.partials.door')
     @endif
-    @if (!$rejected)
-        @include('menu.exim-export.security.partials.cartons', ['panel' => 'load'])
-    @endif
 
     @if ($s->departed_at)
-    <div class="sg-panel" id="panel-load" data-panel="load" role="tabpanel">
-    @if ($rejected)
-        <p class="sg-hint" style="margin:0">Container tidak lulus pemeriksaan, truk keluar tanpa pemuatan.</p>
-    @endif
-
-    @if ($withStuffing)
-        @include('menu.exim-export.security.partials.stuffing-view')
-    @endif
-    @unless ($rejected)
-    </div>
-
-    {{-- tab 3: seal (selesai stuffing, dokumentasi, tanda tangan); container ditolak: tanda tangan di tab Ditolak --}}
-    <div class="sg-panel" id="panel-seal" data-panel="seal" role="tabpanel">
-    @endunless
-
-    @if (array_filter($s->seal_people))
-        <section class="sg-section">
-            <h2 class="sg-section__title">Selesai stuffing</h2>
-            <div class="sg-row">
-                @foreach ($sealSteps as $step => [$label])
-                    <span class="sg-badge {{ in_array($step, $s->seal_steps, true) ? 'sg-badge--arrived' : '' }}">
-                        @include('menu.exim-export.security.partials.icon', ['name' => in_array($step, $s->seal_steps, true) ? 'check' : 'warn']){{ $label }}
-                    </span>
-                @endforeach
-            </div>
-            <dl class="sg-card__meta" style="margin:0">
-                @if ($withStuffing)
-                    <dt>Tutup container</dt><dd>{{ $s->gate_close_at ? \Carbon\Carbon::parse($s->gate_close_at)->isoFormat('HH:mm · D MMM YYYY') : '-' }}</dd>
-                @endif
-                @foreach ($sealRoles as $col => $label)
-                    @php $p = $s->seal_people[$col] ?? null; @endphp
-                    <dt>{{ $label }}</dt>
-                    <dd>
-                        {{ $p->nama ?? '-' }}
-                        @if ($p && $p->karid)
-                            <span class="sg-person__sub">NRK <span class="sg-mono">{{ $p->karid }}</span>{{ $p->depnm ? ' · ' . $p->depnm : '' }}</span>
-                        @endif
-                    </dd>
-                @endforeach
-            </dl>
-        </section>
-    @endif
-
-    @if ($withOutMedia)
-        @include('menu.exim-export.security.partials.out-media-view', ['kinds' => $loadKinds, 'video' => true, 'title' => 'Dokumentasi stuffing & seal'])
-    @endif
-
-    @if ($s->signs)
-        <section class="sg-section">
-            <h2 class="sg-section__title">Tanda tangan</h2>
-            <div class="sg-signs sg-signs--view">
-                @foreach ($signers as $key => $label)
-                    <figure>
-                        @if (!empty($s->signs[$key]))
-                            <img src="{{ $media($s->signs[$key]) }}" alt="Tanda tangan {{ $label }}" loading="lazy">
-                        @else
-                            <span class="sg-signs__empty">Tidak ada</span>
-                        @endif
-                        <figcaption>{{ $label }}</figcaption>
-                    </figure>
-                @endforeach
-            </div>
-        </section>
-    @endif
-    </div>
-
-    {{-- tab 4: gate out --}}
-    <div class="sg-panel" id="panel-out" data-panel="out" role="tabpanel">
-    <div class="sg-exit-at">
-        @include('menu.exim-export.security.partials.icon', ['name' => 'clock'])
-        <span>Keluar factory <strong>{{ $s->departed_at->isoFormat('HH:mm, D MMM YYYY') }}</strong>
-            <small>{{ $stay }}</small></span>
-    </div>
-    @if ($withOutMedia)
-        @include('menu.exim-export.security.partials.out-media-view', ['kinds' => $exitKinds, 'video' => false, 'title' => 'Foto container keluar'])
-    @endif
-    </div>
+    {{-- tab Muat / Seal / Gate out (baca saja), juga dipakai mode edit (form.blade.php) --}}
+    @include('menu.exim-export.security.partials.process-view', ['editMedia' => false])
     @elseif ($canOut)
         <form id="outForm" class="sg-out" novalidate data-url="{{ route('security.gate.out', $s->contpk) }}" data-stuffing-url="{{ route('security.gate.stuffing', $s->contpk) }}" data-seal-url="{{ route('security.gate.seal', $s->contpk) }}" data-rejected="{{ $rejected ? 1 : 0 }}">
-            {{-- tab 2: muat (berita acara stuffing & dokumen pengiriman) --}}
-            <div class="sg-panel" id="panel-load" data-panel="load" role="tabpanel">
-            @if ($withStuffing)
-                @include('menu.exim-export.security.partials.stuffing')
-            @elseif (!$rejected)
-                <div class="sg-alert sg-alert--warn" role="status">
-                    @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])
-                    <div><strong>Data muat & catat keluar belum bisa dipakai</strong>Kolom data muat (berita acara stuffing & dokumen pengiriman) belum ada di database. Hubungi IT.</div>
-                </div>
-            @endif
-
-            @if ($rejected)
-                <p class="sg-hint" style="margin:0">Container tidak lulus pemeriksaan, truk keluar tanpa pemuatan. Isi tanda tangan, lalu catat keluar di tab Gate out.</p>
-            @else
-            </div>
-
-            {{-- tab 3: seal (selesai stuffing, dokumentasi, tanda tangan); container ditolak: tanda tangan di tab Ditolak --}}
-            <div class="sg-panel" id="panel-seal" data-panel="seal" role="tabpanel">
-                <section class="sg-section">
-                    <h2 class="sg-section__title">Selesai stuffing</h2>
-                    <p class="sg-hint" style="margin:0">Isi setelah pemuatan selesai dan seal terpasang. Bisa disimpan bertahap dengan tombol Simpan data seal.</p>
-                    @include('menu.exim-export.security.partials.seal-no')
-                    @include('menu.exim-export.security.partials.seal-check')
-                    @include('menu.exim-export.security.partials.seal-people')
-                    @if ($withStuffing)
-                        {{-- jam tutup container tidak diinput: waktu foto seal terpasang terakhir (GateController::upload) --}}
-                        <div class="sg-field" data-field="gate_close_at">
-                            <span class="sg-label">Jam tutup container</span>
-                            <span class="sg-readonly {{ $s->gate_close_at ? '' : 'is-empty' }}" data-close-at>{{ $s->gate_close_at ? \Carbon\Carbon::parse($s->gate_close_at)->isoFormat('HH:mm, D MMM YYYY') : 'Belum ada foto seal terpasang' }}</span>
-                            <span class="sg-hint">Otomatis dari waktu foto Seal terpasang diunggah.</span>
-                        </div>
-                    @endif
-                </section>
-
-                @if ($withOutMedia)
-                    @include('menu.exim-export.security.partials.out-media', ['kinds' => $loadKinds, 'video' => true, 'field' => 'out_media',
-                        'title' => 'Dokumentasi stuffing & seal', 'intro' => 'Ambil berurutan: selesai stuffing (pintu dibuka), pintu ditutup, lalu seal terpasang. Foto & video langsung tersimpan.'])
-                @else
-                    <div class="sg-alert sg-alert--warn" role="status">
-                        @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])
-                        <div><strong>Catat keluar belum bisa dipakai</strong>Kolom dokumentasi keluar (gate_out_media) belum ada di database. Hubungi IT.</div>
-                    </div>
-                @endif
-            @endif
-
-            <section class="sg-section">
-                <h2 class="sg-section__title">Tanda tangan</h2>
-                @if ($signReady)
-                    <p class="sg-hint" style="margin:0">Masing-masing tanda tangan langsung di layar dengan jari atau stylus.</p>
-                    @include('menu.exim-export.security.partials.signatures')
-                @else
-                    <div class="sg-alert sg-alert--warn" role="status">
-                        @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])
-                        <div><strong>Catat keluar belum bisa dipakai</strong>Kolom tanda tangan (gate_signs) belum ada di database. Hubungi IT.</div>
-                    </div>
-                @endif
-            </section>
-            </div>
-
-            {{-- tab 4: gate out (foto container keluar = jam keluar factory) --}}
-            <div class="sg-panel" id="panel-out" data-panel="out" role="tabpanel">
-            @if ($rejected)
-                <section class="sg-section">
-                    <h2 class="sg-section__title">Keluar factory</h2>
-                    <p class="sg-hint" style="margin:0">Truk keluar tanpa pemuatan. Jam keluar diambil saat tombol Catat keluar ditekan.</p>
-                </section>
-            @elseif ($withOutMedia)
-                @include('menu.exim-export.security.partials.out-media', ['kinds' => $exitKinds, 'video' => false, 'field' => 'out_exit_media',
-                    'title' => 'Container keluar', 'intro' => 'Foto truk & container di gerbang saat keluar. Jam keluar factory tersimpan otomatis dari foto ini.'])
-            @endif
-            </div>
+            {{-- tab Muat / Seal / Gate out (isian), juga dipakai mode edit (form.blade.php) --}}
+            @include('menu.exim-export.security.partials.process-input')
         </form>
     @else
         {{-- struktur database belum lengkap: catat keluar tidak tersedia --}}
@@ -422,19 +311,26 @@
             <p class="sg-hint" style="margin:0">Truk belum keluar. Catat keluar belum bisa dipakai.</p>
         </div>
     @endif
-</div>
-<div class="sg-bottombar">
-    @if ($canOut)
-        {{-- satu aksi per tab, diatur showTab() di index.blade.php: Muat = simpan data muat, Seal = simpan data seal, Gate out = catat keluar --}}
-        <a class="sg-btn sg-btn--lg sg-btn--block" data-tab-fallback href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q])) }}">Kembali ke daftar</a>
-        @if ($withStuffing)
-            <button type="button" class="sg-btn sg-btn--primary sg-btn--lg" id="btnStuffSave" data-tab-action="load" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'check'])<span>Simpan data muat</span></button>
-        @endif
-        @if (!$rejected && $signReady)
-            <button type="button" class="sg-btn sg-btn--primary sg-btn--lg" id="btnSealSave" data-tab-action="seal" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'check'])<span>Simpan data seal</span></button>
-        @endif
-        <button type="button" class="sg-btn sg-btn--primary sg-btn--lg" id="btnOut" data-tab-action="out" hidden {{ $outLocked ? 'disabled' : '' }}>@include('menu.exim-export.security.partials.icon', ['name' => 'truck'])<span>Catat keluar</span></button>
-    @else
-        <a class="sg-btn sg-btn--primary sg-btn--lg sg-btn--block" href="{{ route('security.gate.index', array_filter(['filter' => request('saved') || request('out') ? 'today' : $filter, 'q' => $q])) }}">Kembali ke daftar</a>
+
+    {{-- tab Muat: centang carton masuk container (data di Packing List) paling bawah; di luar form catat keluar --}}
+    @if (!$rejected)
+        @include('menu.exim-export.security.partials.cartons', ['panel' => 'load'])
     @endif
 </div>
+@if ($canOut)
+    {{-- tombol per tab, dipindah JS (index.blade.php, doneStepper) ke navigasi tab: Muat & Seal = Simpan draft di kiri
+         tombol berikutnya, Gate out = Catat keluar --}}
+    <div hidden>
+        @if ($withStuffing)
+            <button type="button" class="sg-btn" id="btnStuffSave" data-tab-action="load"><span>Simpan draft</span></button>
+        @endif
+        @if (!$rejected && $signReady)
+            <button type="button" class="sg-btn" id="btnSealSave" data-tab-action="seal"><span>Simpan draft</span></button>
+        @endif
+        <button type="button" class="sg-btn sg-btn--primary" id="btnOut" data-tab-action="out" {{ $outLocked ? 'disabled' : '' }}>@include('menu.exim-export.security.partials.icon', ['name' => 'truck'])<span>Catat keluar</span></button>
+    </div>
+@else
+    <div class="sg-bottombar">
+        <a class="sg-btn sg-btn--primary sg-btn--lg sg-btn--block" href="{{ route('security.gate.index', array_filter(['filter' => request('saved') || request('out') ? 'today' : $filter, 'q' => $q])) }}">Kembali ke daftar</a>
+    </div>
+@endif

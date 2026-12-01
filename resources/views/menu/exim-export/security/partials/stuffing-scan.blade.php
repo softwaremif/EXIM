@@ -1,7 +1,7 @@
 {{-- Scan stuffing: QR container dari sistem stuffing (Packing List > Shipment > QR cek security)
-     -> langsung buka halaman container + ceklis carton. Sumber scan: kamera live (HTTPS), foto QR (HTTP),
+     -> langsung buka halaman container + centang carton. Sumber scan: kamera live (HTTPS), foto QR (HTTP),
      scanner barcode HID (Bluetooth/USB, mode keyboard) di mana saja, atau ketik no container.
-     Barcode yang bukan QR container diteruskan ke ceklis carton (window.sgCartonScan) kalau ada. --}}
+     Barcode yang bukan QR container diteruskan ke centang carton (window.sgCartonScan) kalau ada. --}}
 <style>
     .stf-row { display: flex; gap: var(--space-2); align-items: center; }
     .stf-row form { flex: 1; min-width: 0; }
@@ -70,14 +70,14 @@
         statusEl.className = 'sg-scan__status' + (kind ? ' is-' + kind : '');
     }
 
-    // Satu pintu semua hasil scan: QR container -> pindah halaman; selain itu -> ceklis carton.
+    // Satu pintu semua hasil scan: QR container -> pindah halaman; selain itu -> centang carton.
     window.sgHandleScan = function (code) {
         code = String(code || '').trim();
         if (!code) return;
         const contpk = parseCont(code);
         if (contpk) {
             const here = new URLSearchParams(location.search).get('cont');
-            if (String(contpk) === here && window.sgCartonScan) return window.sgCartonScan(null); // container ini: buka ceklis
+            if (String(contpk) === here && window.sgCartonScan) return window.sgCartonScan(null); // container ini: buka centang
             return goCont(contpk);
         }
         if (window.sgCartonScan) return window.sgCartonScan(code);

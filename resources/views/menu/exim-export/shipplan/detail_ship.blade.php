@@ -4611,6 +4611,8 @@
                         // jaga-jaga kalau hidden.bs.modal belum sempat jalan (dibuka ulang terlalu cepat)
                         goTo(0);
                         resetArrivalAndFotoLists();
+                        // lokasi tiba per container (MIF 1 / MIF 2) + komposisi carton, lihat modalContainer
+                        if (window.mcMif) window.mcMif.setData(data);
                         containerList.innerHTML = '';
                         if (data.containers && data.containers.length) {
                             data.containers.forEach(c => addContainerCard(c));

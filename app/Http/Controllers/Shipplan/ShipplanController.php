@@ -156,11 +156,51 @@ class ShipplanController extends Controller
         });
 
         $this->addStuffingToRows($rows);
+        $this->addTruckToRows($rows);
 
         return response()->json([
             'total' => $total,
             'rows' => $rows,
         ]);
+    }
+
+    // tanda "Satu truk (LCL)" di list: SP lain yang digabung ke truk yang sama (cont.gate_trip), lihat truckSave
+    private function addTruckToRows($rows): void
+    {
+        if (!LclTrip::ready() || $rows->isEmpty()) {
+            return;
+        }
+        $col = GateController::TRIP_COLUMN;
+        $tripByExport = DB::table('cont')
+            ->whereIn('exportpk', $rows->pluck('exportpk')->all())
+            ->where($col, '>', 0)
+            ->pluck($col, 'exportpk');
+        if ($tripByExport->isEmpty()) {
+            return;
+        }
+        // semua SP aktif di truk-truk tsb (SP cancel / hasil gabung shipment tidak dihitung)
+        $members = DB::table('cont')
+            ->join('export', 'export.exportpk', '=', 'cont.exportpk')
+            ->whereIn('cont.' . $col, $tripByExport->unique()->values()->all())
+            ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
+            ->orderBy('cont.contpk')
+            ->get(['cont.' . $col . ' as trip', 'cont.contpk', 'cont.exportpk'])
+            ->groupBy('trip');
+
+        foreach ($rows as $row) {
+            $trip = (int) ($tripByExport[$row->exportpk] ?? 0);
+            $sps = ($members->get($trip) ?? collect())->pluck('exportpk')->unique()->values();
+            if ($sps->count() < 2) {
+                continue;
+            }
+            $leaderExport = optional(($members->get($trip) ?? collect())->firstWhere('contpk', $trip))->exportpk;
+            $row->truck = [
+                'count'     => $sps->count(),
+                'is_leader' => (int) $leaderExport === (int) $row->exportpk,
+                'leader'    => $leaderExport ? $this->idship($leaderExport) : null,
+                'others'    => $sps->reject(fn($x) => (int) $x === (int) $row->exportpk)->map(fn($x) => $this->idship($x))->values()->all(),
+            ];
+        }
     }
 
     // kolom "Stuffing" di list -- detail perhitungan lihat StuffingProgress
@@ -1203,9 +1243,20 @@ class ShipplanController extends Controller
         // Container baru WAJIB punya tipe; container lama yang tipenya kosong
         // cukup tidak diubah tipenya.
         $errors = [];
+        // lokasi (MIF 1 / MIF 2 / gabungan) wajib untuk container yang belum tiba di gate; yang sudah tiba boleh kosong (data lama)
+        $mifCol = GateController::arriveMifReady() ? GateController::ARRIVE_MIF_COLUMN : null;
+        $arrivedPks = $mifCol ? DB::table('cont')->where('exportpk', $data['exportpk'])
+            ->where(fn($q) => $q->whereNotNull('actcontdate')
+                ->when(Schema::hasColumn('cont', GateController::ARRIVE_COLUMN), fn($w) => $w->orWhereNotNull(GateController::ARRIVE_COLUMN)))
+            ->pluck('contpk')->map(fn($v) => (int) $v)->all() : [];
         foreach ($containers as $index => $c) {
             if (empty($c['type']) && empty($c['contpk'])) {
                 $errors["containers.{$index}.type"] = ['Tipe container #' . ($index + 1) . ' wajib dipilih.'];
+            }
+            if ($mifCol && !GateController::mifPlan($c['mif_tiba'] ?? null)
+                && !in_array((int) ($c['contpk'] ?? 0), $arrivedPks, true)) {
+                $errors["containers.{$index}.mif_tiba"] = ['Pilih lokasi container #' . ($index + 1)
+                    . ' (MIF 1 / MIF 2 / Gabungan + tiba pertama).'];
             }
         }
         if ($errors) {
@@ -1247,6 +1298,11 @@ class ShipplanController extends Controller
                 'vessname'      => $c['vessname'] ?? null,
                 'remark'        => null,
             ];
+
+            // lokasi (1 / 2 / gabungan 12 / 21); kosong tidak menimpa data yang sudah ada (container yang sudah tiba)
+            if ($mifCol && GateController::mifPlan($c['mif_tiba'] ?? null)) {
+                $payload[$mifCol] = (int) $c['mif_tiba'];
+            }
 
             // ekspedisi dipilih di modal (sama untuk semua container shipment, seperti forwarder)
             if ($this->ekspedisiReady()) {
@@ -1321,6 +1377,13 @@ class ShipplanController extends Controller
             if (!empty($contpk)) {
                 // sudah ada contpk -> UPDATE row yang sudah ada
                 Container::where('contpk', $contpk)->update($payload);
+                // truk LCL bersama: satu truk satu lokasi tiba, disamakan ke semua SP di truk itu
+                if ($mifCol && isset($payload[$mifCol]) && LclTrip::ready()) {
+                    $trip = (int) DB::table('cont')->where('contpk', $contpk)->value(GateController::TRIP_COLUMN);
+                    if ($trip > 0) {
+                        DB::table('cont')->where(GateController::TRIP_COLUMN, $trip)->update([$mifCol => $payload[$mifCol]]);
+                    }
+                }
                 if ($fotoUploaded) {
                     DB::connection('mysql_andon')->table('pack')->where('contpk', $contpk)->update(['status' => 7]);
                 } elseif ($fotoRemoved && !$fotoLeft) {
@@ -2259,10 +2322,14 @@ class ShipplanController extends Controller
                 'nopol',
                 'noseal',
                 'actcontdate',
-            ], $gateCols, $this->ekspedisiReady() ? ['angpk'] : []))
+            ], $gateCols, $this->ekspedisiReady() ? ['angpk'] : [],
+                GateController::arriveMifReady() ? [GateController::ARRIVE_MIF_COLUMN] : [],
+                array_intersect([GateController::ARRIVE_COLUMN], Schema::getColumnListing('cont'))))
             ->get()
             ->map(function ($c) {
                 $c->gate = $this->gateLeaveInfo($c);
+                // sudah tiba di gate (Catat jam tiba / Simpan pemeriksaan): lokasi tiba tidak wajib lagi
+                $c->arrived = !empty($c->actcontdate) || !empty($c->{GateController::ARRIVE_COLUMN} ?? null);
 
                 // dikirim sebagai map slot -> url, supaya JS modal bisa merestore tiap slot foto
                 $fotoUrls = [];
@@ -2309,6 +2376,8 @@ class ShipplanController extends Controller
             'buyer' => implode(', ', array_unique(array_map('trim', explode(',', $export->buyer)))),
             // truk LCL bersama: SP lain di truk yang sama (diatur Manager EXIM, aksi "Satu truk (LCL)")
             'truck' => $this->truckIdships($exportpk),
+            // pilihan lokasi tiba per container (cont.mif_tiba: 1, 2, gabungan 12 / 21), lihat GateController::ARRIVE_MIF_COLUMN
+            'mif_ready' => GateController::arriveMifReady(),
         ]);
     }
 
@@ -4230,7 +4299,9 @@ class ShipplanController extends Controller
                 }
                 DB::table('cont')->where('contpk', $cont->contpk)->update([$col => null]);
             } else {
-                $reset = array_fill_keys(LclTrip::truckColumns(), null) + ['gate_transporter' => null, $col => null];
+                // lokasi tiba (MIF) pilihan EXIM tetap dipertahankan saat SP dilepas dari truk
+                $reset = array_fill_keys(array_diff(LclTrip::truckColumns(), [GateController::ARRIVE_MIF_COLUMN]), null)
+                    + ['gate_transporter' => null, $col => null];
                 DB::table('cont')->where('contpk', $cont->contpk)->update($reset);
                 if ($others->count() === 1 && $leader) {
                     DB::table('cont')->where('contpk', $leader->contpk)->update([$col => null]);

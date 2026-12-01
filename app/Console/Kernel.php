@@ -19,7 +19,7 @@ class Kernel extends ConsoleKernel
 
         $schedule->command('po:sync-import-status')->everyMinute();
 
-        // email PIC: stuffing 100% tapi status shipment masih Confirm
+        // email PIC: no. container / pelat truk belum diisi (ECA H-1, hari H, lewat) & Cont Leave belum Set Complete Shipment
         $schedule->command('shipplan:notify-stuffing-complete')
             ->dailyAt('08:00')
             ->withoutOverlapping();

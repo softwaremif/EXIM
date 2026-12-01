@@ -7,24 +7,39 @@
     // mode edit: container sudah tiba / keluar; setelah keluar hasil dikunci & data seal ikut diperbaiki
     $editing = $editing ?? false;
     $departed = $editing && $s->departed_at;
-    $sealEdit = $departed && $result !== '0';
+    // edit: tab Muat / Seal / Gate out ikut tampil (process-view); setelah truk keluar hanya foto & video yang bisa diubah
+    $mediaOnly = $departed;
+    $editRejected = $editing && $result === '0';
     $backUrl = route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $s->contpk]));
 @endphp
 {{-- tab per bagian form; status langkah (selesai / berikutnya) dihitung ulang oleh JS (syncStepper) --}}
 @php
-    $tabs = ['container' => 'Container', 'truck' => 'Truk & driver', 'check' => 'Pemeriksaan', 'media' => 'Foto & video']
-        + ($sealEdit ? ['load' => 'Muat & seal'] : []) + ['result' => 'Hasil'];
+    $tabs = ['container' => 'Container / Truk', 'truck' => 'Truk & driver', 'media' => 'Foto & video', 'check' => 'Pemeriksaan']
+        + ['result' => 'Hasil']
+        + (!$editing ? [] : ($editRejected ? ['load' => 'Ditolak', 'out' => 'Gate out'] : ['load' => 'Muat', 'seal' => 'Seal', 'out' => 'Gate out']));
+@endphp
+@php
+    // mode edit: warna tab Muat / Seal / Gate out dari kelengkapan data tersimpan (GateController::stages)
+    $stageState = [];
+    if ($editing) {
+        foreach (\App\Http\Controllers\Security\GateController::stages($s) as [$stLabel, $stState, , $stPct, $stMiss]) {
+            $key = ['Muat' => 'load', 'Ditolak' => 'load', 'Seal' => 'seal', 'Keluar' => 'out'][$stLabel] ?? null;
+            if ($key) {
+                $stageState[$key] = !$stMiss || $stState === 'fail' ? 'is-done' : ($stState === 'current' || $stPct > 0 ? 'is-current' : '');
+            }
+        }
+    }
 @endphp
 <ol class="sg-stepper" id="gateStepper" role="tablist" aria-label="Bagian form">
     @foreach ($tabs as $tab => $label)
-        <li class="sg-step {{ $tab === 'container' ? 'is-done' : '' }}" data-tab="{{ $tab }}" @if (!in_array($tab, ['container', 'load'], true)) data-step="{{ $tab }}" @endif>
+        <li class="sg-step {{ $tab === 'container' ? 'is-done' : ($stageState[$tab] ?? '') }}" data-tab="{{ $tab }}" @if (!in_array($tab, ['container', 'load'], true)) data-step="{{ $tab }}" @endif>
             <a class="sg-step__label" href="#panel-{{ $tab }}" role="tab" aria-controls="panel-{{ $tab }}">{{ $loop->iteration }}. {{ $label }}</a>
         </li>
     @endforeach
 </ol>
 
 <form id="gateForm" class="sg-main" novalidate
-    data-mode="{{ $editing ? 'edit' : 'new' }}" data-orig-result="{{ $result }}"
+    data-mode="{{ $editing ? 'edit' : 'new' }}" data-orig-result="{{ $result }}" data-media-only="{{ $mediaOnly ? 1 : 0 }}" data-process-locked="{{ !empty($s->process_locked) ? 1 : 0 }}"
     data-draft-url="{{ route('security.gate.draft', $s->contpk) }}"
     data-store-url="{{ route('security.gate.store', $s->contpk) }}"
     data-update-url="{{ route('security.gate.update', $s->contpk) }}"
@@ -38,15 +53,114 @@
         <div><strong>Data belum lengkap</strong><ul id="formAlertList"></ul></div>
     </div>
 
-    @if ($editing)
-        <div class="sg-alert sg-alert--warn" role="status">
-            @include('menu.exim-export.security.partials.icon', ['name' => 'edit'])
+    {{-- lokasi tiba pilihan EXIM (cont.mif_tiba) beda dengan pos security ini: cukup peringatan, tetap bisa dicatat --}}
+    @if (!$editing && !empty($s->mif_tiba) && ($posMif ?? null) !== null && (int) $posMif !== (int) $s->mif_tiba)
+        <div class="sg-alert sg-alert--warn" role="status" id="mifWarn">
+            @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])
             <div>
-                <strong>Edit data container</strong>
-                Jam tiba {{ $s->arrived_at->isoFormat('HH:mm, D MMM') }}{{ $s->departed_at ? ' dan jam keluar ' . $s->departed_at->isoFormat('HH:mm, D MMM') : '' }} tidak berubah.
-                Foto &amp; video langsung tersimpan saat diunggah. Data lain tersimpan setelah menekan <b>Simpan perubahan</b>.
+                <strong>Dijadwalkan tiba di MIF {{ $s->mif_tiba }}</strong>
+                EXIM menjadwalkan container / truk ini tiba di <b>{{ \App\Http\Controllers\Security\GateController::mifRoute($s) }}</b>,
+                sedangkan akun ini pos MIF {{ $posMif }}. Pastikan container memang datang ke MIF {{ $posMif }};
+                data tetap bisa dicatat. Kalau salah tujuan, arahkan ke MIF {{ $s->mif_tiba }} atau hubungi EXIM.
             </div>
         </div>
+    @endif
+
+    {{-- jam tiba aktual dicatat saat truk tiba di gerbang, data kedatangan dilengkapi setelahnya; wajib scan ID card /
+         ketik NRK security yang menyatakan container datang (GateController::arrive). Jam gate in = jam Simpan pemeriksaan --}}
+    @if (!$editing && ($arriveReady ?? false))
+        <section class="sg-section sg-arrive" id="secArrive" data-url="{{ route('security.gate.arrive', $s->contpk) }}">
+            <div class="sg-arrive__head">
+                @include('menu.exim-export.security.partials.icon', ['name' => 'clock'])
+                <div>
+                    <h2 class="sg-section__title">Jam tiba aktual</h2>
+                    <p class="sg-hint" data-arrive-hint>
+                        {{ $s->arrive_at
+                            ? 'Tercatat. Lengkapi data pemeriksaan lalu tekan Simpan pemeriksaan.'
+                            : 'Tekan saat truk / container tiba di gerbang, lalu scan ID card / ketik NRK security yang mencatat. Data pemeriksaan bisa dilengkapi setelahnya.' }}
+                    </p>
+                </div>
+            </div>
+            <div data-arrive-done @unless ($s->arrive_at) hidden @endunless>
+                <p class="sg-arrive__time">
+                    <strong data-arrive-time>{{ $s->arrive_at ? $s->arrive_at->format('H:i') : '' }}</strong>
+                    <span data-arrive-date>{{ $s->arrive_at ? $s->arrive_at->isoFormat('dddd, D MMM YYYY') : '' }}</span>
+                </p>
+                <p class="sg-arrive__by">Dicatat oleh <strong data-arrive-guard>{{ $s->arrive_guard ? $s->arrive_guard['nama'] . ' · ' . \App\Http\Controllers\Security\GateController::personMeta($s->arrive_guard) : ($s->arrive_guard_nrk ? 'NRK ' . $s->arrive_guard_nrk : '-') }}</strong></p>
+            </div>
+            @unless ($s->arrive_at)
+                <button type="button" class="sg-btn sg-btn--primary sg-btn--lg sg-btn--block" id="btnArrive">
+                    @include('menu.exim-export.security.partials.icon', ['name' => 'qr']) Catat jam tiba sekarang
+                </button>
+            @endunless
+        </section>
+        <script>
+        (function () {
+            const sec = document.getElementById('secArrive');
+            const btn = document.getElementById('btnArrive');
+            if (!sec || !btn) return;
+
+            async function record(emp) {
+                const ok = await window.sgConfirm(`Catat jam tiba container sekarang oleh ${emp.nama} (NRK ${emp.karid})? Jam tiba tidak bisa diubah.`,
+                    { title: 'Catat jam tiba?', okText: 'Catat sekarang', type: 'question' });
+                if (!ok) return;
+                btn.disabled = true;
+                try {
+                    const fd = new FormData();
+                    fd.append('nrk', emp.karid);
+                    const res = await fetch(sec.dataset.url, {
+                        method: 'POST',
+                        headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content, 'Accept': 'application/json' },
+                        body: fd,
+                    });
+                    const json = await res.json().catch(() => ({}));
+                    if (!res.ok || !json.success) {
+                        throw new Error(json.message || (json.errors ? Object.values(json.errors).flat().join(' ') : 'Jam tiba gagal dicatat.'));
+                    }
+                    // tanpa muat ulang halaman: isian form yang belum disimpan tetap ada
+                    sec.querySelector('[data-arrive-time]').textContent = json.time;
+                    sec.querySelector('[data-arrive-date]').textContent = json.date;
+                    sec.querySelector('[data-arrive-guard]').textContent = json.guard || `${emp.nama} · NRK ${emp.karid}`;
+                    sec.querySelector('[data-arrive-done]').hidden = false;
+                    sec.querySelector('[data-arrive-hint]').textContent = 'Tercatat. Lengkapi data pemeriksaan lalu tekan Simpan pemeriksaan.';
+                    btn.remove();
+                    // security pencatat otomatis jadi petugas gate in kalau daftarnya masih kosong (server juga mengisinya)
+                    const guards = document.querySelector('[data-people][data-name="gate_in_guards"]');
+                    if (guards && !guards.querySelector('input[type=hidden]') && window.sgAddPerson) window.sgAddPerson(guards, emp);
+                } catch (err) {
+                    btn.disabled = false;
+                    window.sgAlert(err.message);
+                }
+            }
+
+            btn.addEventListener('click', () => {
+                if (!window.sgOpenScanner) return window.sgAlert('Scan ID card belum siap. Muat ulang halaman.');
+                // pilih security dulu (scan ID card / ketik NRK), dialog scan tertutup lalu konfirmasi & simpan
+                window.sgOpenScanner('Security yang mencatat kedatangan', emp => { setTimeout(() => record(emp), 0); return null; }, btn);
+            });
+        })();
+        </script>
+    @endif
+
+    {{-- mode edit: bar ringkas menempel di bawah baris tab (Batal + status perubahan), keterangan lengkap di bawahnya --}}
+    @if ($editing)
+        <div class="sg-editbar" id="editBar" role="status">
+            @include('menu.exim-export.security.partials.icon', ['name' => 'edit'])
+            <span class="sg-editbar__title"><strong>Mode edit</strong> <span class="sg-mono">{{ $s->ident ?: $s->idship }}</span></span>
+            <span class="sg-editbar__state" data-edit-state>Belum ada perubahan</span>
+            <a class="sg-btn sg-btn--sm" href="{{ $backUrl }}" data-edit-cancel>Batal</a>
+        </div>
+        <p class="sg-hint sg-editnote">
+            Jam gate in {{ $s->arrived_at->isoFormat('HH:mm, D MMM') }}{{ $s->departed_at ? ' dan jam keluar ' . $s->departed_at->isoFormat('HH:mm, D MMM') : '' }} tidak berubah.
+            @if (!empty($s->process_locked) && !$mediaOnly)
+                Muat, seal dan gate out hanya bisa diubah security MIF {{ $s->stuffing->mif ?? '' }} (tempat container sekarang) setelah container diterima.
+            @endif
+            @if ($mediaOnly)
+                Truk sudah keluar: hanya <b>foto &amp; video</b> (langsung tersimpan saat diambil) dan <b>jam tiba di pelabuhan</b> (tab Muat, tersimpan dengan Simpan perubahan) yang bisa diubah.
+            @else
+                Foto &amp; video langsung tersimpan saat diunggah. Data lain tersimpan dengan tombol <b>Simpan perubahan</b> di bawah setiap tab.
+            @endif
+        </p>
     @endif
 
     @if ($s->replaced)
@@ -62,21 +176,53 @@
     @endif
 
     <div class="sg-panel" id="panel-container" data-panel="container" role="tabpanel">
+        @php
+            // truk LCL dipakai beberapa SP: info SP digabung (sama dengan card di daftar)
+            $sps = ($s->members ?? collect())->count() > 1 ? $s->members : collect([$s]);
+            $join = fn($field) => $sps->pluck($field)->map(fn($v) => trim((string) $v))->filter()->unique()->implode(', ');
+        @endphp
         <section class="sg-section" id="sec-container">
-            <h2 class="sg-section__title">Container</h2>
+            <h2 class="sg-section__title">Container / Truk</h2>
             <dl class="sg-card__meta" style="margin:0">
                 @if ($s->contno)
                     <dt>No. container</dt><dd class="sg-mono">{{ $s->contno_fmt }}</dd>
                 @endif
                 <dt>Tipe</dt>
-                <dd><span class="sg-kind {{ $s->is_lcl ? 'sg-kind--lcl' : '' }}">{{ $s->is_lcl ? 'LCL' : 'Container' }}</span> {{ $s->is_lcl ? 'tanpa container, acuan plat truk' : $s->type_label }}</dd>
-                <dt>Shipment</dt><dd class="sg-mono">{{ $s->idship }}</dd>
+                <dd><span class="sg-kind {{ $s->is_lcl ? 'sg-kind--lcl' : '' }}">{{ $s->is_lcl ? 'LCL' : 'Container' }}</span> {{ $s->is_lcl ? 'tanpa container, acuan pelat truk' : $s->type_label }} · Export{{ $sps->count() > 1 ? ' · ' . $sps->count() . ' SP' : '' }}</dd>
+                <dt>Pelat</dt><dd class="sg-mono">{{ $s->nopol ?: '-' }}</dd>
+                <dt>Shipment</dt><dd class="sg-mono">{{ $join('idship') }}</dd>
                 <dt title="Estimasi Container Arrival">ECA <span class="sg-hint">(Estimasi Container Arrival)</span></dt><dd>{{ $s->eta ? $s->eta->isoFormat('dddd, D MMM YYYY') : '-' }}</dd>
-                <dt>Buyer</dt><dd>{{ $s->buyer ?: '-' }}</dd>
-                <dt>Forwarder</dt><dd>{{ $s->fwdnm ?: '-' }}</dd>
-                <dt>Ekspedisi</dt><dd>{{ ($s->ekspedisinm ?? null) ?: '-' }}</dd>
+                <dt>Buyer</dt><dd>{{ $join('buyer') ?: '-' }}</dd>
+                <dt>Forwarder</dt><dd>{{ $join('fwdnm') ?: '-' }}</dd>
+                <dt>Ekspedisi</dt><dd>{{ $join('ekspedisinm') ?: '-' }}</dd>
+                <dt>PIC EXIM</dt><dd>{{ $join('pic') ?: '-' }}</dd>
                 <dt>No. seal</dt><dd class="sg-mono">{{ $s->noseal ?: '-' }}</dd>
             </dl>
+            {{-- progress stuffing (sama dengan card), GateController::attachStuffProgress --}}
+            @if (!empty($s->stuff))
+                @php $stuffTotal = max(1, $s->stuff->total); @endphp
+                <div class="sg-card__stuff {{ $s->stuff->total && $s->stuff->done === $s->stuff->total ? 'is-done' : '' }}">
+                    <div class="sg-card__stuff-text">
+                        <span>Stuffing <b>{{ $s->stuff->pct }}%</b></span>
+                        @if ($s->stuff->total)
+                            <span><b>{{ number_format($s->stuff->done, 0, ',', '.') }}</b> / {{ number_format($s->stuff->total, 0, ',', '.') }} carton{{ $s->stuff->scanned ? ' · ' . $s->stuff->scanned . ' siap dicentang' : '' }}</span>
+                        @else
+                            <span>0 / 0 carton · belum ada carton dari EXIM</span>
+                        @endif
+                    </div>
+                    <div class="sg-card__stuff-bar" role="progressbar" aria-label="Progress stuffing" aria-valuemin="0" aria-valuemax="{{ $s->stuff->total }}" aria-valuenow="{{ $s->stuff->done }}">
+                        <i class="is-ok" style="width: {{ $s->stuff->done / $stuffTotal * 100 }}%"></i><i class="is-scan" style="width: {{ $s->stuff->scanned / $stuffTotal * 100 }}%"></i>
+                    </div>
+            {{-- carton per MIF (pos pembuat carton, cadangan po.mif) --}}
+            @if ($s->stuff->total && !empty($s->stuff->mifs))
+                <div class="sg-card__stuff-mifs">
+                    @foreach ($s->stuff->mifs as $mifNo => $m)
+                        <span class="{{ $m->done === $m->total ? 'is-done' : '' }}">{{ $mifNo === '-' ? 'Tanpa MIF' : 'MIF ' . $mifNo }} <b>{{ number_format($m->done, 0, ',', '.') }}</b> / {{ number_format($m->total, 0, ',', '.') }}</span>
+                    @endforeach
+                </div>
+            @endif
+                </div>
+            @endif
             {{-- LCL tidak punya no. container: tidak perlu diisi --}}
             @unless ($s->contno || $s->is_lcl)
                 <div class="sg-field" data-field="contno">
@@ -92,16 +238,16 @@
     <div class="sg-panel" id="panel-truck" data-panel="truck" role="tabpanel">
         <section class="sg-section" id="sec-truck">
             <h2 class="sg-section__title">Truk</h2>
-            {{-- plat nomor truk diisi EXIM di shipment plan; security hanya mencocokkan dengan truk yang datang --}}
+            {{-- pelat nomor truk diisi EXIM di shipment plan; security hanya mencocokkan dengan truk yang datang --}}
             <div class="sg-field" data-field="nopol">
-                <span class="sg-label">Plat nomor truk</span>
+                <span class="sg-label">Pelat nomor truk</span>
                 @if ($s->nopol)
                     <span class="sg-seal-no sg-mono">{{ $s->nopol }}</span>
-                    <span class="sg-hint">Dari shipment plan EXIM. Cocokkan dengan plat truk yang datang.</span>
+                    <span class="sg-hint">Dari shipment plan EXIM. Cocokkan dengan pelat truk yang datang.</span>
                 @else
                     <div class="sg-alert sg-alert--warn" role="status">
                         @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])
-                        <div><strong>Plat truk belum diisi EXIM</strong>Minta EXIM mengisi No. Truck di shipment plan.</div>
+                        <div><strong>Pelat truk belum diisi EXIM</strong>Minta EXIM mengisi No. Truck di shipment plan.</div>
                     </div>
                     <span class="sg-hint" hidden></span>
                 @endif
@@ -164,12 +310,6 @@
         </section>
     </div>
 
-    <div class="sg-panel" id="panel-check" data-panel="check" role="tabpanel">
-        @foreach ($checklist as $key => $section)
-            @include('menu.exim-export.security.partials.checklist', ['key' => $key, 'section' => $section, 'answers' => $s->answers])
-        @endforeach
-    </div>
-
     <div class="sg-panel" id="panel-media" data-panel="media" role="tabpanel">
         <section class="sg-section" id="sec-media">
             <h2 class="sg-section__title">Foto &amp; video container</h2>
@@ -224,21 +364,11 @@
         </section>
     </div>
 
-    {{-- edit setelah truk keluar (container lulus): data muat & seal ikut diperbaiki --}}
-    @if ($sealEdit)
-    <div class="sg-panel" id="panel-load" data-panel="load" role="tabpanel">
-        @if ($stuffReady)
-            @include('menu.exim-export.security.partials.stuffing')
-        @endif
-
-        <section class="sg-section" id="sec-seal">
-            <h2 class="sg-section__title">Pemasangan seal</h2>
-            @include('menu.exim-export.security.partials.seal-no')
-            @include('menu.exim-export.security.partials.seal-check')
-            @include('menu.exim-export.security.partials.seal-people')
-        </section>
+    <div class="sg-panel" id="panel-check" data-panel="check" role="tabpanel">
+        @foreach ($checklist as $key => $section)
+            @include('menu.exim-export.security.partials.checklist', ['key' => $key, 'section' => $section, 'answers' => $s->answers])
+        @endforeach
     </div>
-    @endif
 
     <div class="sg-panel" id="panel-result" data-panel="result" role="tabpanel">
         <section class="sg-section" id="sec-result">
@@ -282,18 +412,25 @@
             </section>
         @endif
     </div>
+
+    {{-- mode edit: proses Muat / Seal / Gate out sama dengan saat input (process-input); truk sudah keluar: hanya foto & video --}}
+    @if ($editing)
+        @if ($result !== '0' && !empty($s->stuffing))
+            @include('menu.exim-export.security.partials.door')
+        @endif
+        @include('menu.exim-export.security.partials.process-input')
+        @if ($result !== '0')
+            @include('menu.exim-export.security.partials.cartons', ['panel' => 'load'])
+        @endif
+    @endif
 </form>
 
 <datalist id="dlUnit">@foreach ($suggest['unit'] ?? [] as $v)<option value="{{ $v }}">@endforeach</datalist>
 
-<div class="sg-bottombar">
-    @if ($editing)
-        <a class="sg-btn sg-btn--lg" href="{{ $backUrl }}" id="btnCancel">Batal</a>
-        <button type="button" class="sg-btn sg-btn--primary sg-btn--lg" id="btnSubmit">Simpan perubahan</button>
-    @else
-        <button type="button" class="sg-btn sg-btn--lg" id="btnDraft">Simpan draft</button>
-        <button type="button" class="sg-btn sg-btn--primary sg-btn--lg" id="btnSubmit">Simpan kedatangan</button>
-    @endif
+{{-- form baru: Simpan draft di samping tombol langkah berikutnya tiap tab, Simpan pemeriksaan di tab Hasil;
+     mode edit: Simpan perubahan di navigasi setiap tab (dipasang JS, lihat index.blade.php) --}}
+<div hidden>
+    <button type="button" class="sg-btn sg-btn--primary" id="btnSubmit">{{ $editing ? 'Simpan perubahan' : 'Simpan pemeriksaan' }}</button>
 </div>
 
 {{-- Foto SIM driver: ambil foto -> data dibaca otomatis (OCR server) -> security periksa / koreksi -> Simpan.

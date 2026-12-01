@@ -9,6 +9,11 @@
     };
     $link = fn($contpk) => route('security.gate.index', ['cont' => $contpk]);
     $canAct = fn($mif) => $posMif === null || $posMif === $mif;
+    $gate = \App\Http\Controllers\Security\GateController::class;
+    // nama pintu + tombol ubah (security pos MIF itu); nama kosong = "Pintu N"
+    $doorNo = fn($mif, $p) => '<span class="dk-dock__no"><span data-door-label>' . e($gate::doorLabel($mif, $p)) . '</span>'
+        . ($canAct($mif) ? '<button type="button" class="dk-rename" data-door-rename data-mif="' . $mif . '" data-pintu="' . $p . '" data-name="'
+            . e($gate::doorNames()[$mif][$p] ?? '') . '" aria-label="Ubah nama pintu ' . $p . ' MIF ' . $mif . '" title="Ubah nama pintu">✎</button>' : '') . '</span>';
 @endphp
 <!doctype html>
 <html lang="id">
@@ -46,8 +51,8 @@
                 @php
                     $b = $board[$mif];
                     $filled = count(array_filter($b['doors']));
-                    // calon isi pintu: container pindahan ke MIF ini & yang sudah gate in tapi belum di pintu
-                    $candidates = array_merge($b['incoming'], $b['waiting']);
+                    // calon isi pintu: container di MIF ini yang belum di pintu (pindahan harus diterima dulu)
+                    $candidates = $b['waiting'];
                 @endphp
                 <section class="sg-section dk-mif {{ $posMif === $mif ? 'is-pos' : '' }}">
                     <div class="sg-section__head">
@@ -60,8 +65,8 @@
                             @if ($c)
                                 @php $mins = (int) $c->at->diffInMinutes(now()); @endphp
                                 <div class="dk-dock is-busy {{ $mins >= 240 ? 'is-long' : '' }}">
+                                    {!! $doorNo($mif, $p) !!}
                                     <a class="dk-dock__link" href="{{ $link($c->contpk) }}">
-                                        <span class="dk-dock__no">Pintu {{ $p }}</span>
                                         <strong class="sg-mono">{{ $c->ident }}</strong>
                                         <span class="dk-dock__meta">{{ $c->idship }} · {{ $c->buyer ?: '-' }}</span>
                                         <span class="dk-dock__time">@include('menu.exim-export.security.partials.icon', ['name' => 'clock']) Sejak {{ $c->at->format('H:i') }} · {{ $dur($c->at) }}</span>
@@ -77,14 +82,14 @@
                                 </div>
                             @else
                                 <div class="dk-dock">
-                                    <span class="dk-dock__no">Pintu {{ $p }}</span>
+                                    {!! $doorNo($mif, $p) !!}
                                     <strong class="dk-dock__empty">Kosong</strong>
                                     @if ($canAct($mif) && $candidates)
                                         <form class="dk-fill" data-dock-fill data-mif="{{ $mif }}" data-pintu="{{ $p }}">
-                                            <select class="sg-input" aria-label="Container untuk pintu {{ $p }} MIF {{ $mif }}" required>
+                                            <select class="sg-input" aria-label="Container untuk {{ $gate::doorLabel($mif, $p) }} MIF {{ $mif }}" required>
                                                 <option value="">Pilih container…</option>
                                                 @foreach ($candidates as $o)
-                                                    <option value="{{ $o->contpk }}">{{ $o->ident }} · {{ $o->idship }}{{ in_array($o, $b['incoming'], true) ? ' (dari MIF ' . $o->from . ')' : '' }}</option>
+                                                    <option value="{{ $o->contpk }}">{{ $o->ident }} · {{ $o->idship }}</option>
                                                 @endforeach
                                             </select>
                                             <button type="submit" class="sg-btn sg-btn--primary">Aktifkan</button>
@@ -100,7 +105,7 @@
                         <h3>Selesai muat, menunggu keluar <span>{{ count($b['done']) }}</span></h3>
                         @forelse ($b['done'] as $c)
                             <div class="dk-done">
-                                <a href="{{ $link($c->contpk) }}"><b class="sg-mono">{{ $c->ident }}</b> {{ $c->idship }} · pintu {{ $c->pintu }} · selesai {{ $c->at->format('H:i') }} ({{ $dur($c->at) }})</a>
+                                <a href="{{ $link($c->contpk) }}"><b class="sg-mono">{{ $c->ident }}</b> {{ $c->idship }} · {{ $gate::doorLabel($mif, (int) $c->pintu) }} · selesai {{ $c->at->format('H:i') }} ({{ $dur($c->at) }})</a>
                                 <button type="button" class="sg-btn sg-btn--primary sg-btn--sm" data-dock-out data-cont="{{ $c->contpk }}" data-ident="{{ $c->ident }}" data-since="{{ $c->at->format('Y-m-d\TH:i') }}">Keluar pabrik</button>
                             </div>
                         @empty
@@ -110,7 +115,13 @@
                     <div class="dk-list">
                         <h3>Menuju MIF {{ $mif }} <span>{{ count($b['incoming']) }}</span></h3>
                         @forelse ($b['incoming'] as $c)
-                            <a href="{{ $link($c->contpk) }}"><b class="sg-mono">{{ $c->ident }}</b> {{ $c->idship }} · dari MIF {{ $c->from }} jam {{ $c->at->format('H:i') }}</a>
+                            {{-- pindahan dalam perjalanan: security MIF ini menerima kedatangan dulu, baru bisa masuk pintu --}}
+                            <div class="dk-done">
+                                <a href="{{ $link($c->contpk) }}"><b class="sg-mono">{{ $c->ident }}</b> {{ $c->idship }} · dari MIF {{ $c->from }} jam {{ $c->at->format('H:i') }}</a>
+                                @if ($canAct($mif))
+                                    <button type="button" class="sg-btn sg-btn--primary sg-btn--sm" data-dock-receive data-cont="{{ $c->contpk }}" data-ident="{{ $c->ident }}" data-mif="{{ $mif }}">Terima</button>
+                                @endif
+                            </div>
                         @empty
                             <p>Tidak ada container pindahan.</p>
                         @endforelse
@@ -148,9 +159,17 @@
                             <time>{{ $e->at->format('H:i') }}</time>
                             <div>
                                 <a href="{{ $link($e->contpk) }}" class="sg-mono">{{ $e->ident }}</a>
-                                <span>MIF {{ $e->mif }}{{ $e->pintu ? ' · Pintu ' . $e->pintu : '' }} · {{ $e->text }}{{ $e->by ? ' · ' . $e->by : '' }}</span>
+                                <span>MIF {{ $e->mif }}{{ $e->pintu && $e->kind !== 'masuk' ? ' · ' . $gate::doorLabel($e->mif, $e->pintu) : '' }} · {{ $e->text }}{{ $e->by ? ' · ' . $e->by : '' }}</span>
                                 @if ($e->note)
                                     <em>{{ $e->note }}</em>
+                                @endif
+                                @if (!empty($e->fotos))
+                                    {{-- dokumentasi pindah MIF --}}
+                                    <span class="sg-door__pics">
+                                        @foreach ($e->fotos as $u)
+                                            <a href="{{ $link($e->contpk) }}"><img src="{{ $u }}" alt="Dokumentasi pindah, buka container" loading="lazy"></a>
+                                        @endforeach
+                                    </span>
                                 @endif
                             </div>
                         </li>
@@ -345,6 +364,79 @@
         }
     });
 
+    // terima kedatangan pindahan (ketuk 2x, sama dengan Selesai muat)
+    const receiveUrl = @json(route('security.gate.door.receive', '__CONT__'));
+    document.querySelectorAll('[data-dock-receive]').forEach(btn => {
+        let armed = null;
+        btn.addEventListener('click', async () => {
+            if (!armed) {
+                touched = true;
+                btn.textContent = 'Ketuk lagi untuk terima';
+                armed = setTimeout(() => { armed = null; btn.textContent = 'Terima'; touched = false; }, 4000);
+                return;
+            }
+            clearTimeout(armed);
+            btn.disabled = true;
+            try {
+                const res = await fetch(receiveUrl.replace('__CONT__', btn.dataset.cont), { method: 'POST', headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' } });
+                let json = {};
+                try { json = await res.json(); } catch (x) {}
+                if (!res.ok) throw new Error(json.message || 'Gagal terhubung ke server. Coba lagi.');
+                location.reload();
+            } catch (x) {
+                armed = null;
+                btn.disabled = false;
+                btn.textContent = 'Terima';
+                touched = false;
+                const row = btn.closest('.dk-done');
+                let err = row.nextElementSibling && row.nextElementSibling.classList.contains('dk-err') ? row.nextElementSibling : null;
+                if (!err) { err = document.createElement('p'); err.className = 'dk-err'; row.after(err); }
+                err.textContent = x.message;
+            }
+        });
+    });
+    // ubah nama pintu: ketuk ✎ -> isian di tempat -> Enter / Simpan (kosong = kembali "Pintu N"), Esc = batal
+    const renameUrl = @json(route('security.gate.dock.name'));
+    document.querySelectorAll('[data-door-rename]').forEach(btn => btn.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const wrap = btn.closest('.dk-dock__no');
+        if (wrap.querySelector('form')) return;
+        touched = true;
+        const label = wrap.querySelector('[data-door-label]');
+        const f = document.createElement('form');
+        f.className = 'dk-rename-form';
+        f.innerHTML = `<input class="sg-input" maxlength="30" placeholder="Pintu ${btn.dataset.pintu}" aria-label="Nama pintu ${btn.dataset.pintu}">
+            <button type="submit" class="sg-btn sg-btn--primary sg-btn--sm">Simpan</button><button type="button" class="sg-btn sg-btn--sm" data-x>Batal</button><p class="dk-err" hidden></p>`;
+        const input = f.querySelector('input');
+        input.value = btn.dataset.name;
+        label.hidden = btn.hidden = true;
+        wrap.appendChild(f);
+        input.focus();
+        input.select();
+        const close = () => { f.remove(); label.hidden = btn.hidden = false; touched = false; };
+        f.querySelector('[data-x]').addEventListener('click', close);
+        input.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
+        f.addEventListener('click', ev => ev.stopPropagation());
+        f.addEventListener('submit', async ev => {
+            ev.preventDefault();
+            const fd = new FormData();
+            fd.append('mif', btn.dataset.mif);
+            fd.append('pintu', btn.dataset.pintu);
+            fd.append('nama', input.value.trim());
+            const err = f.querySelector('.dk-err');
+            try {
+                const res = await fetch(renameUrl, { method: 'POST', headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' }, body: fd });
+                let json = {};
+                try { json = await res.json(); } catch (x) {}
+                if (!res.ok) throw new Error(json.message || (json.errors ? Object.values(json.errors).flat()[0] : 'Gagal menyimpan nama pintu.'));
+                location.reload();
+            } catch (x) {
+                err.textContent = x.message;
+                err.hidden = false;
+            }
+        });
+    }));
     // papan diperbarui tiap menit selama terlihat, kecuali sedang memilih container / konfirmasi selesai muat
     document.addEventListener('change', () => { touched = true; });
     setInterval(() => { if (document.visibilityState === 'visible' && !touched) location.reload(); }, 60000);

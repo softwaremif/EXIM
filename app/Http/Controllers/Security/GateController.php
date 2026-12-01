@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\SimOcr;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Session;
@@ -22,7 +23,7 @@ use Illuminate\Validation\ValidationException;
 class GateController extends Controller
 {
     const GUSER_SECURITY = 46;
-    const CHUNK_SIZE = 1024 * 1024;          // 1 MB per potongan (upload_max_filesize server 2 MB)
+    const CHUNK_SIZE = 2 * 1024 * 1024;      // potongan upload maks 2 MB (lebih kecil kalau batas PHP server lebih kecil, chunkSize())
     const MAX_FOTO_BYTES = 10 * 1024 * 1024;
     // video dikompres di perangkat; batas ini untuk file asli kalau perangkat tidak bisa mengompres
     const MAX_VIDEO_BYTES = 400 * 1024 * 1024;
@@ -101,6 +102,7 @@ class GateController extends Controller
         'gate_loaders'   => ['hl' => true],
         'gate_guards'    => ['hl' => false],
         'gate_in_guards' => ['hl' => false],
+        'gate_out_guards' => ['hl' => false],
     ];
     /**
      * Petugas security saat gate in (scan ID card / cari, HRD, maks MAX_GUARDS).
@@ -109,6 +111,24 @@ class GateController extends Controller
      * Selama kolom belum ada, bagian petugas security di Gate In tidak ditampilkan.
      */
     const IN_GUARDS_COLUMN = 'gatein_guard';
+    // petugas security saat gate out (scan ID card / cari, HRD, maks MAX_GUARDS), wajib saat Catat keluar.
+    // Kolom cont.gateout_guard varchar(100), isi daftar NRK seperti gatein_guard. Selama kolom belum ada, tidak ditampilkan.
+    const OUT_GUARDS_COLUMN = 'gateout_guard';
+    /**
+     * Jam tiba aktual (tombol "Catat jam tiba" di form gate in), dicatat saat truk tiba di gerbang, sebelum pemeriksaan
+     * selesai: security sering terlambat menekan Simpan pemeriksaan. cont.gate_arrive_at datetime, tampil sebagai
+     * "Actual arrival" di bawah "Gate in" (= actcontdate, jam Simpan pemeriksaan). Selama kolom belum ada, tombol tidak tampil.
+     */
+    const ARRIVE_COLUMN = 'gate_arrive_at';
+    // NRK security yang menyatakan container datang (scan ID card / ketik NRK saat Catat jam tiba), varchar(100)
+    const ARRIVE_GUARD_COLUMN = 'gate_arrive_guard';
+    /**
+     * Lokasi container, dipilih EXIM di modal container (wajib untuk container yang belum tiba), tanpa membaca data Packing.
+     * cont.mif_tiba tinyint: 1 = MIF 1, 2 = MIF 2, gabungan MIF 1 + MIF 2: 12 = tiba di MIF 1 lalu lanjut MIF 2,
+     * 21 = tiba di MIF 2 lalu lanjut MIF 1 (lanjutannya lewat Pindah MIF di halaman Pintu), lihat mifPlan().
+     * Security hanya diberi peringatan kalau container tiba di pos MIF lain (tidak diblokir).
+     */
+    const ARRIVE_MIF_COLUMN = 'mif_tiba';
 
     /**
      * Lokasi stuffing: container per factory & pintu (table cont_stuffing, satu baris per kunjungan ke pintu).
@@ -119,6 +139,7 @@ class GateController extends Controller
      */
     const STUFFING_TABLE = 'cont_stuffing';
     const DOORS = [1 => 2, 2 => 3];                              // MIF => jumlah pintu stuffing
+    const DOOR_NAMES_FILE = 'door-names.json';                   // storage/app: nama pintu dari security {"mif": {"pintu": "nama"}}
     const SECURITY_POS = ['security1' => 1, 'security2' => 2];   // akun login security => pos MIF
     const MAX_LOADERS = 20;          // petugas muat (scan ID card); dokumen pengiriman mencetak min. 10 baris
     const MAX_GUARDS = 4;
@@ -135,7 +156,7 @@ class GateController extends Controller
     const OUT_MEDIA_COLUMN = 'gate_out_media';
     const OUT_PHOTO_KINDS = [
         'out_stuffing' => ['Selesai stuffing', 'Pintu dibuka, isi container terlihat', true],
-        'out_half'     => ['Pintu ditutup separo', 'Satu daun pintu tertutup', false],
+        'out_half'     => ['Pintu ditutup separuh', 'Satu daun pintu tertutup', false],
         'out_closed'   => ['Pintu ditutup full', 'Kedua daun pintu tertutup rapat', true],
         'out_seal'     => ['Seal terpasang', 'Nomor seal terbaca jelas', true],
         'out_exit'     => ['Container keluar', 'Truk & container di gerbang MIF', true],
@@ -155,7 +176,7 @@ class GateController extends Controller
      * shipment plan (aksi "Satu truk (LCL)", ShipplanController::truckSave / truckRelease); security hanya
      * melihat: satu kartu per truk, data truk diisi sekali di SP induk lalu disalin ke semua SP anggota
      * (App\Services\LclTrip::sync) supaya EXIM / Packing yang membaca per contpk tetap benar.
-     * Ceklis carton tetap per SP (pilih SP di tab Muat).
+     * Centang carton tetap per SP (pilih SP di tab Muat).
      *   gate_trip NULL / < 0  bukan truk bersama (nilai negatif: data lama, SP yang pernah dipisah)
      *   gate_trip = contpk    SP induk (file foto / video di folder upload/gate/{induk})
      *   gate_trip = induk     SP anggota; data truk hanya boleh diubah lewat induk
@@ -246,7 +267,7 @@ class GateController extends Controller
         'C' => ['title' => 'Pemeriksaan hama dalam kontainer', 'groups' => [
             ['title' => null, 'items' => [
                 'c1' => ['Bagian dalam container kotor?', 'T'],
-                'c2' => ['Dalam container basah atau lembab?', 'T'],
+                'c2' => ['Dalam container basah atau lembap?', 'T'],
                 'c3' => ['Ditemukan sarang serangga di dalam container?', 'T'],
                 'c4' => ['Ada serangga (rayap, teter, lebah kayu, dll) atau telur serangga di lantai kayu?', 'T'],
             ]],
@@ -275,6 +296,26 @@ class GateController extends Controller
         // truk LCL yang dipakai beberapa SP tampil satu kartu (lihat TRIP_COLUMN)
         $all = $this->groupTrips($this->containerQuery($ready)->get()->map(fn($c) => $this->decorate($c, $ready)));
 
+        // filter lokasi (cont.mif_tiba, lihat ARRIVE_MIF_COLUMN): disimpan di session supaya terbawa ke semua link / redirect
+        $lokReady = self::arriveMifReady();
+        $lokasi = '';
+        if ($lokReady) {
+            if ($request->has('lok')) {
+                $lokasi = (string) $request->query('lok', '');
+                Session::put('security.gate.lok', $lokasi);
+            } else {
+                $lokasi = (string) Session::get('security.gate.lok', '');
+            }
+            $lokasi = array_key_exists($lokasi, self::LOKASI_FILTERS) ? $lokasi : '';
+        }
+        $lokCounts = [];
+        if ($lokReady) {
+            foreach (array_keys(self::LOKASI_FILTERS) as $key) {
+                $lokCounts[$key] = $all->filter(fn($c) => $this->matchesLokasi($c, $key) && $this->matchesFilter($c, $filter))->count();
+            }
+            $all = $all->filter(fn($c) => $this->matchesLokasi($c, $lokasi))->values();
+        }
+
         if ($q !== '') {
             $needle = Str::upper(preg_replace('/\s+/', '', $q));
             $all = $all->filter(function ($c) use ($needle) {
@@ -301,13 +342,14 @@ class GateController extends Controller
         $containers = $all->filter(fn($c) => $this->matchesFilter($c, $filter))
             ->sortBy(fn($c) => $c->sort_key)
             ->values();
+        $this->attachStuffProgress($containers);
 
         $selected = null;
         if ($request->filled('cont')) {
             $row = $this->containerQuery($ready, false)->where('cont.contpk', (int) $request->query('cont'))->first();
             abort_unless($row, 404, 'Container tidak ditemukan.');
             $selected = $this->decorate($row, $ready);
-            // SP anggota truk LCL (mis. dari scan QR stuffing) dibuka lewat SP induk; ceklis carton tetap SP ini
+            // SP anggota truk LCL (mis. dari scan QR stuffing) dibuka lewat SP induk; centang carton tetap SP ini
             $ckPk = (int) $request->query('sp', $selected->contpk);
             $leaderPk = $this->tripLeaderPk($selected);
             if ($leaderPk !== (int) $selected->contpk) {
@@ -315,6 +357,9 @@ class GateController extends Controller
                 $selected = $this->decorate($this->containerQuery($ready, false)->where('cont.contpk', $leaderPk)->first(), $ready);
             }
             $selected->members = $this->tripMembers($selected);
+            $this->attachStuffProgress(collect([$selected]));   // progress stuffing di detail tab Container / Truk
+            $selected->process_locked = $ready && $selected->arrived_at && !$selected->departed_at && $this->processLocked($selected);
+            $selected->people_lokasi = $this->securityPos() !== null ? $this->selectedPeopleLokasi($selected) : [];
             $selected->ck = $selected->members->firstWhere('contpk', $ckPk) ?: $selected;
             $selected->noseal = $this->tripSeal($selected);
             // container pengganti: tampilkan container sebelumnya yang ditolak
@@ -323,6 +368,8 @@ class GateController extends Controller
                 : null;
             $selected->seal_people = $ready ? $this->sealPeople($selected) : [];
             $selected->in_guards = $this->inGuards($selected);
+            $selected->out_guards = $this->guardList($selected->out_guard_nrks);
+            $selected->arrive_guard = $selected->arrive_guard_nrk ? ($this->guardList([$selected->arrive_guard_nrk])[0] ?? null) : null;
             $selected->stuffing = $doorsReady && $selected->arrived_at ? $this->stuffingState($selected) : null;
             $this->stuffingInfo($selected);
             $selected->editor = !empty($selected->gate_edit_userpk)
@@ -344,11 +391,15 @@ class GateController extends Controller
             'missing'    => $ready ? [] : array_values(array_diff(self::GATE_COLUMNS, $this->contColumns())),
             'login'      => Session::get('login'),
             'posMif'     => $this->posMif(),
+            'lokasi'     => $lokasi,
+            'lokFilters' => $lokReady ? self::LOKASI_FILTERS : [],
+            'lokCounts'  => $lokCounts,
+            'secPos'     => $this->securityPos(),   // lokasi akun security (hapus / ganti petugas, ownPeople)
             // ikon Pintu di header: pintu terisi / jumlah pintu (pos MIF security, akun lain semua MIF)
             'dockBadge'  => $doorsReady ? $this->dockBadge($activeVisits) : null,
             'contSlots'  => self::CONT_PHOTO_SLOTS,
             'maxVideoSec' => self::MAX_VIDEO_SECONDS,
-            'chunkSize'  => self::CHUNK_SIZE,
+            'chunkSize'  => self::chunkSize(),
             'checklist'  => self::CHECKLIST,
             'sealSteps'  => self::SEAL_STEPS,
             'sealRoles'  => self::SEAL_PEOPLE,
@@ -362,6 +413,8 @@ class GateController extends Controller
             'maxLoaders' => self::MAX_LOADERS,
             'maxGuards'  => self::MAX_GUARDS,
             'inGuardsReady' => $this->inGuardsReady(),
+            'outGuardsReady' => $this->outGuardsReady(),
+            'arriveReady' => $this->arriveReady(),
             'suggest'    => $selected && $ready ? $this->suggestions() : [],
         ]);
     }
@@ -375,6 +428,7 @@ class GateController extends Controller
     {
         $cont = $this->editableCont($contpk);
         $data = $this->validateTruck($request, false);
+        $this->ownPeople($cont, $data);
 
         DB::table('cont')->where('contpk', $cont->contpk)->update($data + [
             'gate_draft_at' => now(),
@@ -385,11 +439,67 @@ class GateController extends Controller
         return response()->json(['success' => true, 'message' => 'Draft tersimpan.']);
     }
 
-    // catat kedatangan: jam diambil dari server saat submit
+    /**
+     * Catat jam tiba aktual saat truk tiba di gerbang (sekali, jam server), data kedatangan dilengkapi setelahnya.
+     * Wajib scan ID card / ketik NRK security yang menyatakan container datang (nrk, karyawan HRD aktif).
+     * Security itu juga otomatis jadi petugas gate in kalau daftarnya masih kosong.
+     */
+    public function arrive(Request $request, $contpk)
+    {
+        abort_unless($this->arriveReady(), 503, 'Kolom jam tiba (gate_arrive_at / gate_arrive_guard) belum ada. Hubungi IT.');
+        $cont = $this->editableCont($contpk);
+        $v = $request->validate(['nrk' => 'required|string|max:100'], ['nrk.required' => 'Scan ID card / ketik NRK security yang mencatat kedatangan.']);
+
+        if (empty($cont->{self::ARRIVE_COLUMN})) {
+            $nrk = $this->normalizeKarid($v['nrk']);
+            try {
+                $emp = $this->employees([$nrk])[$nrk] ?? null;
+            } catch (\Throwable $e) {
+                return response()->json(['success' => false, 'message' => 'Database HRD tidak bisa diakses. Coba lagi atau hubungi IT.'], 503);
+            }
+            if (!$emp) {
+                return response()->json(['success' => false, 'message' => "NRK {$nrk} tidak terdaftar di HRD."], 422);
+            }
+            if (!$emp->active) {
+                return response()->json(['success' => false, 'message' => "{$emp->nama} (NRK {$nrk}) sudah tidak aktif."], 422);
+            }
+
+            $update = [
+                self::ARRIVE_COLUMN       => now(),
+                self::ARRIVE_GUARD_COLUMN => $emp->karid,
+                'gate_draft_at'           => now(),
+                'gate_userpk'             => Session::get('userpk'),
+            ];
+            if ($this->inGuardsReady() && trim((string) ($cont->{self::IN_GUARDS_COLUMN} ?? '')) === '') {
+                $update[self::IN_GUARDS_COLUMN] = $emp->karid;
+            }
+            $this->ownPeople($cont, $update);
+            DB::table('cont')->where('contpk', $cont->contpk)->update($update);
+            $this->syncTrip($cont->contpk);
+            $message = 'Jam tiba tercatat.';
+        } else {
+            $message = 'Jam tiba sudah tercatat sebelumnya.';
+        }
+
+        $row = DB::table('cont')->where('contpk', $cont->contpk)->first([self::ARRIVE_COLUMN, self::ARRIVE_GUARD_COLUMN]);
+        $at = Carbon::parse($row->{self::ARRIVE_COLUMN});
+        $guard = $row->{self::ARRIVE_GUARD_COLUMN} ? ($this->guardList([$row->{self::ARRIVE_GUARD_COLUMN}])[0] ?? null) : null;
+
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'time'    => $at->format('H:i'),
+            'date'    => $at->isoFormat('dddd, D MMM YYYY'),
+            'guard'   => $guard ? $guard['nama'] . ' · ' . self::personMeta($guard) : null,
+        ]);
+    }
+
+    // Simpan pemeriksaan: jam gate in (actcontdate) = jam server saat submit
     public function store(Request $request, $contpk)
     {
         $cont = $this->editableCont($contpk);
         $data = $this->validateTruck($request, true);
+        $this->ownPeople($cont, $data);
 
         if (empty($cont->contno) && empty($data['contno']) && !$this->isLcl($cont)) {
             return response()->json(['success' => false, 'message' => 'Data belum lengkap.', 'errors' => ['contno' => ['Isi nomor container sesuai pintu container.']]], 422);
@@ -405,6 +515,7 @@ class GateController extends Controller
 
         DB::transaction(function () use ($cont, $data) {
             DB::table('cont')->where('contpk', $cont->contpk)->update($data + [
+                // jam gate in = jam Simpan pemeriksaan; jam tiba aktual (Catat jam tiba) tetap di gate_arrive_at
                 'actcontdate'   => now(),
                 'gate_userpk'   => Session::get('userpk'),
                 'gate_draft_at' => null,
@@ -415,7 +526,7 @@ class GateController extends Controller
 
         return response()->json([
             'success'  => true,
-            'message'  => 'Kedatangan tersimpan.',
+            'message'  => 'Pemeriksaan tersimpan.',
             'redirect' => route('security.gate.index', ['cont' => $cont->contpk, 'filter' => 'arrived', 'saved' => 1]),
         ]);
     }
@@ -430,7 +541,12 @@ class GateController extends Controller
         abort_if(!empty($cont->gate_out_at), 422, 'Container ini sudah tercatat keluar.');
         abort_unless($this->signReady(), 503, 'Kolom tanda tangan (gate_signs) belum ada. Hubungi IT.');
 
+        $this->ensureProcessable($cont);
         $data = ['gate_out_at' => now(), 'gate_out_userpk' => Session::get('userpk')];
+        // petugas security yang mencatat keluar (scan ID card / cari), wajib kalau kolomnya sudah ada
+        if ($this->outGuardsReady()) {
+            $data[self::OUT_GUARDS_COLUMN] = $this->validateGuards($request, 'gate_out_guards', true);
+        }
 
         if (!$this->isRejected($cont)) {
             abort_unless($this->stuffReady(), 503, 'Kolom data muat belum ada. Hubungi IT.');
@@ -446,6 +562,7 @@ class GateController extends Controller
         }
         // semua data dicek dulu, baru file tanda tangan disimpan (yang sudah tersimpan lewat Simpan seal tetap dipakai)
         $signs = $this->validateSigns($request, $cont, true);
+        $this->ownPeople($cont, $data);
         $data[self::SIGN_COLUMN] = json_encode($this->saveSigns($cont, $signs));
 
         DB::transaction(function () use ($cont, $data) {
@@ -453,6 +570,7 @@ class GateController extends Controller
             $this->syncTrip($cont->contpk);
             // container keluar pabrik: pintu stuffing yang masih dipakai otomatis kosong
             $this->closeVisit($cont->contpk, 'keluar', Carbon::parse($data['gate_out_at']));
+            $this->closeReceived((int) $cont->contpk, Carbon::parse($data['gate_out_at']));
         });
 
         return response()->json([
@@ -470,8 +588,11 @@ class GateController extends Controller
         abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat.');
         abort_if(!empty($cont->gate_out_at), 422, 'Container ini sudah tercatat keluar. Ubah lewat menu Edit.');
         abort_if($this->isRejected($cont), 422, 'Container tidak lulus pemeriksaan, tidak ada pemuatan.');
+        $this->ensureProcessable($cont);
 
-        DB::table('cont')->where('contpk', $cont->contpk)->update($this->validateStuffing($request, false, $cont));
+        $data = $this->validateStuffing($request, false, $cont);
+        $this->ownPeople($cont, $data);
+        DB::table('cont')->where('contpk', $cont->contpk)->update($data);
         $this->syncTrip($cont->contpk);
 
         return response()->json(['success' => true, 'message' => 'Data muat tersimpan.']);
@@ -486,8 +607,10 @@ class GateController extends Controller
         abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat.');
         abort_if(!empty($cont->gate_out_at), 422, 'Container ini sudah tercatat keluar. Ubah lewat menu Edit.');
         abort_if($this->isRejected($cont), 422, 'Container tidak lulus pemeriksaan, tidak ada pemasangan seal.');
+        $this->ensureProcessable($cont);
 
         $data = $this->validateSeal($request, $cont, false);
+        $this->ownPeople($cont, $data);
         $signs = $this->saveSigns($cont, $this->validateSigns($request, $cont, false));
         $data[self::SIGN_COLUMN] = $signs ? json_encode($signs) : null;
 
@@ -498,13 +621,13 @@ class GateController extends Controller
     }
 
     // ====================================================================
-    // Ceklis carton oleh security (data di sistem Packing List, lewat API)
-    //   Tim stuffing scan/proses carton (cekdate1) -> security ceklis di sini (cekdate2)
+    // Centang carton oleh security (data di sistem Packing List, lewat API)
+    //   Tim stuffing scan/proses carton (cekdate1) -> security centang di sini (cekdate2)
     //   -> carton baru dianggap masuk container (status 6). Lihat Packing List
     //   Api\SecurityCheckController.
     // ====================================================================
 
-    // GET security/gate/{contpk}/cartons : daftar carton container + status ceklis.
+    // GET security/gate/{contpk}/cartons : daftar carton container + status centang.
     public function cartons($contpk)
     {
         $cont = DB::table('cont')->where('contpk', (int) $contpk)->first();
@@ -518,8 +641,10 @@ class GateController extends Controller
         if (!$res->successful()) {
             return response()->json(['message' => $res->json('message') ?: 'Data carton tidak bisa dimuat dari sistem Packing List.'], 502);
         }
-        // Sudah keluar MIF -> ceklis dikunci (hanya lihat).
-        return response()->json($res->json() + ['locked' => !empty($cont->gate_out_at)]);
+        // Sudah keluar MIF -> centang dikunci (hanya lihat).
+        // me: akun pos yang login (centang akun lain hanya bisa dilihat); null = boleh membatalkan semua
+        return response()->json($res->json() + ['locked' => !empty($cont->gate_out_at),
+            'me' => $this->posMif() !== null ? $this->posLabel($this->posMif()) : null]);
     }
 
     // GET security/gate/{contpk}/cartons/detail?key= : isi 1 carton (PO, warna, qty per size).
@@ -538,13 +663,14 @@ class GateController extends Controller
         return response()->json($res->json() ?? ['message' => 'Detail carton tidak bisa dimuat.'], $res->successful() ? 200 : 422);
     }
 
-    // POST security/gate/{contpk}/cartons : ceklis / batal ceklis {keys[] | all=1, checked=1|0}.
+    // POST security/gate/{contpk}/cartons : centang / batal centang {keys[] | all=1, checked=1|0}.
     public function checkCartons(Request $request, $contpk)
     {
         $cont = DB::table('cont')->where('contpk', (int) $contpk)->first();
         abort_unless($cont, 404, 'Container tidak ditemukan.');
         abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat.');
-        abort_if(!empty($cont->gate_out_at), 422, 'Container ini sudah tercatat keluar, ceklis carton tidak bisa diubah.');
+        abort_if(!empty($cont->gate_out_at), 422, 'Container ini sudah tercatat keluar, centang carton tidak bisa diubah.');
+        $this->ensureProcessable($cont);
         $v = $request->validate([
             'keys'    => 'nullable|array',
             'keys.*'  => 'string|max:2000',
@@ -559,13 +685,15 @@ class GateController extends Controller
                     'all'     => (bool) ($v['all'] ?? false),
                     'checked' => (bool) $v['checked'],
                     'user'    => (string) Session::get('login'), // dicatat di log aktivitas Packing List
+                    // pemilik centang: akun pos security; centang akun lain tidak bisa dibatalkan (kosong = boleh semua)
+                    'owner'   => $this->posMif() !== null ? $this->posLabel($this->posMif()) : '',
                 ]);
         } catch (\Throwable $e) {
-            return response()->json(['message' => 'Sistem Packing List tidak bisa dihubungi. Ceklis belum tersimpan.'], 502);
+            return response()->json(['message' => 'Sistem Packing List tidak bisa dihubungi. Centang belum tersimpan.'], 502);
         }
         $json = $res->json() ?? [];
         if (!$res->successful()) {
-            $msg = $json['message'] ?? 'Ceklis gagal disimpan.';
+            $msg = $json['message'] ?? 'Centang gagal disimpan.';
             if (!empty($json['skipped'])) {
                 $msg .= ' ' . implode('; ', array_slice($json['skipped'], 0, 5));
             }
@@ -584,24 +712,51 @@ class GateController extends Controller
         $cont = $this->editableCont($contpk, true);
         abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat.');
 
-        $data = $this->validateTruck($request, true, false);
-        $departed = !empty($cont->gate_out_at);
-
-        if ($departed && $cont->gate_result !== null && (int) $data['gate_result'] !== (int) $cont->gate_result) {
-            return response()->json(['success' => false, 'message' => 'Data belum lengkap.', 'errors' => ['gate_result' => ['Hasil pemeriksaan tidak bisa diubah karena truk sudah keluar.']]], 422);
+        // truk sudah keluar: hanya jam tiba di pelabuhan / bandara (gate_port_at) yang disimpan; foto & video lewat upload
+        if (!empty($cont->gate_out_at)) {
+            $v = $request->validate(['gate_port_at' => 'nullable|date'], ['gate_port_at.date' => 'Jam tiba di pelabuhan tidak valid.']);
+            $port = !empty($v['gate_port_at']) ? Carbon::parse($v['gate_port_at'])->second(0) : null;
+            if ($port && $port->gt(now()->addMinute())) {
+                throw ValidationException::withMessages(['gate_port_at' => ['Jam tiba di pelabuhan tidak boleh lebih dari jam sekarang.']]);
+            }
+            if ($port && $port->lt(Carbon::parse($cont->gate_out_at)->second(0))) {
+                throw ValidationException::withMessages(['gate_port_at' => ['Jam tiba di pelabuhan tidak boleh sebelum jam keluar (' . Carbon::parse($cont->gate_out_at)->isoFormat('D MMM HH:mm') . ').']]);
+            }
+            $update = ['gate_port_at' => $port ? $port->format('Y-m-d H:i:00') : null];
+            if ($this->editColumnsReady()) {
+                $update += ['gate_edit_at' => now(), 'gate_edit_userpk' => Session::get('userpk')];
+            }
+            DB::table('cont')->where('contpk', $cont->contpk)->update($update);
+            $this->syncTrip($cont->contpk);
+            return response()->json([
+                'success'  => true,
+                'message'  => 'Perubahan tersimpan.',
+                'redirect' => route('security.gate.index', ['cont' => $cont->contpk, 'filter' => 'departed', 'edited' => 1]),
+            ]);
         }
-        if ($departed && !$this->isRejected($cont)) {
-            $data = $this->validateSeal($request, $cont) + $data;
-            if ($this->stuffReady()) {
-                $data += $this->validateStuffing($request, true, $cont);
+        $data = $this->validateTruck($request, true, false);
+        $departed = false;
+        // tab Muat / Seal di mode edit (process-input): disimpan bertahap seperti Simpan draft (boleh belum lengkap)
+        // muat & seal: hanya security MIF tempat container berada, tidak saat dalam perjalanan pindah MIF
+        if (!$this->isRejected($cont) && !$this->processLocked($cont)) {
+            if ($this->stuffReady() && $request->has('gate_lokasi')) {
+                $data += $this->validateStuffing($request, false, $cont);
+            }
+            if ($request->has('gate_seal_receiver_nrk')) {
+                $data += $this->validateSeal($request, $cont, false);
             }
         }
+        $signImages = $this->signReady() && !$this->processLocked($cont) ? $this->validateSigns($request, $cont, false) : [];
 
         $errors = $this->completenessErrors($cont, $data);
         if ($errors) {
             return response()->json(['success' => false, 'message' => 'Data belum lengkap.', 'errors' => ['media' => $errors]], 422);
         }
 
+        $this->ownPeople($cont, $data);
+        if ($signImages) {
+            $data[self::SIGN_COLUMN] = json_encode($this->saveSigns($cont, $signImages));
+        }
         if ($this->editColumnsReady()) {
             $data += ['gate_edit_at' => now(), 'gate_edit_userpk' => Session::get('userpk')];
         }
@@ -613,6 +768,177 @@ class GateController extends Controller
             'message'  => 'Perubahan tersimpan.',
             'redirect' => route('security.gate.index', ['cont' => $cont->contpk, 'filter' => $departed ? 'departed' : 'arrived', 'edited' => 1]),
         ]);
+    }
+
+    // ====================================================================
+    // Tes koneksi (ikon WiFi di header): bedakan upload lambat karena WiFi atau server.
+    // server_ms = lama Laravel memproses request (sejak LARAVEL_START, setelah body request selesai diterima PHP),
+    // jadi sisa waktu yang diukur perangkat = waktu jaringan.
+    // ====================================================================
+
+    protected function serverMs(): int
+    {
+        return (int) round((microtime(true) - (defined('LARAVEL_START') ? LARAVEL_START : microtime(true))) * 1000);
+    }
+
+    // GET security/gate/net-test/ping (?info=1: sekalian info perangkat & server untuk laporan tes)
+    public function netPing(Request $request)
+    {
+        $out = ['ok' => true];
+        if ($request->boolean('info')) {
+            $out['info'] = $this->netServerInfo($request);
+        }
+        $out['server_ms'] = $this->serverMs();
+        return response()->json($out)->header('Cache-Control', 'no-store');
+    }
+
+    // info server untuk laporan Tes koneksi (semua dibaca aman: gagal = '-')
+    protected function netServerInfo(Request $request): array
+    {
+        $mem = [];
+        foreach (@file('/proc/meminfo') ?: [] as $line) {
+            if (preg_match('/^(MemTotal|MemAvailable|SwapTotal|SwapFree):\s+(\d+)/', $line, $m)) {
+                $mem[$m[1]] = (int) round($m[2] / 1024);   // MB
+            }
+        }
+        $cpuModel = null;
+        $cores = 0;
+        foreach (@file('/proc/cpuinfo') ?: [] as $line) {
+            if (strpos($line, 'processor') === 0) $cores++;
+            if (!$cpuModel && preg_match('/^model name\s*:\s*(.+)$/', $line, $m)) $cpuModel = trim($m[1]);
+        }
+        $uptime = (int) (explode(' ', (string) @file_get_contents('/proc/uptime'))[0] ?? 0);
+        $load = function_exists('sys_getloadavg') ? sys_getloadavg() : null;
+        $disk = storage_path();
+        $diskFree = @disk_free_space($disk);
+        $diskTotal = @disk_total_space($disk);
+        // waktu respons database (query ringan), ms
+        $dbPing = function (string $conn) {
+            try {
+                $t = microtime(true);
+                DB::connection($conn)->select('SELECT 1');
+                return round((microtime(true) - $t) * 1000, 1);
+            } catch (\Throwable $e) {
+                return null;
+            }
+        };
+        $apache = (int) trim((string) @shell_exec('pgrep -c apache2 2>/dev/null'));
+
+        return [
+            'client_ip'    => $request->ip(),
+            'login'        => Session::get('login'),
+            'server_host'  => gethostname() ?: '-',
+            'server_ip'    => $request->server('SERVER_ADDR'),
+            'server_time'  => now()->format('Y-m-d H:i:s'),
+            'server_epoch' => (int) round(microtime(true) * 1000),
+            'timezone'     => config('app.timezone'),
+            'os'           => php_uname('s') . ' ' . php_uname('r'),
+            'uptime_sec'   => $uptime ?: null,
+            'cpu_model'    => $cpuModel,
+            'cpu'          => $cores ?: null,
+            'load'         => $load ? array_map(fn($x) => round($x, 2), $load) : null,
+            'mem_total'    => $mem['MemTotal'] ?? null,
+            'mem_avail'    => $mem['MemAvailable'] ?? null,
+            'swap_total'   => $mem['SwapTotal'] ?? null,
+            'swap_used'    => isset($mem['SwapTotal'], $mem['SwapFree']) ? $mem['SwapTotal'] - $mem['SwapFree'] : null,
+            'disk_free'    => $diskFree ? (int) round($diskFree / 1073741824) : null,    // GB
+            'disk_total'   => $diskTotal ? (int) round($diskTotal / 1073741824) : null,
+            'web_server'   => (string) ($request->server('SERVER_SOFTWARE') ?: '-'),
+            'apache_procs' => $apache ?: null,
+            'php'          => PHP_VERSION,
+            'sapi'         => PHP_SAPI,
+            'memory_limit' => ini_get('memory_limit'),
+            'max_exec'     => ini_get('max_execution_time'),
+            'upload_max'   => ini_get('upload_max_filesize'),
+            'post_max'     => ini_get('post_max_size'),
+            'opcache'      => function_exists('opcache_get_status') && @opcache_get_status(false) ? 'aktif' : 'tidak aktif',
+            'laravel'      => app()->version(),
+            'app_env'      => config('app.env') . (config('app.debug') ? ' · debug' : ''),
+            'db_exim_ms'   => $dbPing(config('database.default')),
+            'db_andon_ms'  => $dbPing('mysql_andon'),
+            'chunk_mb'     => round(self::chunkSize() / 1048576, 1),
+        ];
+    }
+
+    // POST security/gate/net-test/upload (chunk = data uji, sama seperti potongan upload foto / video; tidak disimpan)
+    public function netUpload(Request $request)
+    {
+        $file = $request->file('chunk');
+        return response()->json([
+            'ok'        => (bool) $file,
+            'bytes'     => $file ? $file->getSize() : 0,
+            'server_ms' => $this->serverMs(),
+        ])->header('Cache-Control', 'no-store');
+    }
+
+    // GET security/gate/net-test/download?mb=4 : data acak (tidak bisa dikompres), maks 8 MB
+    public function netDownload(Request $request)
+    {
+        $bytes = max(1, min(8, (int) $request->query('mb', 4))) * 1024 * 1024;
+        return response()->stream(function () use ($bytes) {
+            $block = random_bytes(64 * 1024);
+            for ($sent = 0; $sent < $bytes; $sent += strlen($block)) {
+                echo $block;
+                flush();
+            }
+        }, 200, [
+            'Content-Type'      => 'application/octet-stream',
+            'Content-Length'    => $bytes,
+            'Cache-Control'     => 'no-store',
+            'Content-Encoding'  => 'identity',
+            'X-Accel-Buffering' => 'no',
+        ]);
+    }
+
+    const NET_TEST_FILE = 'net-tests.json';   // storage/app, riwayat tes koneksi (maks 1000 terakhir)
+
+    /**
+     * POST security/gate/net-test/result : hasil tes dicatat (log Laravel + storage/app/net-tests.json) lalu dikembalikan
+     * perbandingan: riwayat perangkat ini (IP sama, 5 terakhir) & median perangkat lain hari ini.
+     */
+    public function netResult(Request $request)
+    {
+        $v = $request->validate([
+            'latency_ms' => 'nullable|numeric', 'upload_mbps' => 'nullable|numeric', 'download_mbps' => 'nullable|numeric',
+            'server_ms'  => 'nullable|numeric', 'jitter_ms' => 'nullable|numeric', 'verdict' => 'nullable|string|max:40',
+            'conn'       => 'nullable|string|max:60',
+            'device'     => 'nullable|string|max:120',
+        ]);
+        $row = array_map(fn($x) => is_numeric($x) ? round((float) $x, 1) : $x, $v) + [
+            'at' => now()->format('Y-m-d H:i:s'), 'login' => Session::get('login'), 'ip' => $request->ip(),
+            'agent' => Str::limit((string) $request->userAgent(), 160),
+        ];
+        \Illuminate\Support\Facades\Log::info('Security Gate tes koneksi', $row);
+
+        // riwayat di file JSON (dikunci saat tulis supaya beberapa tablet tidak saling menimpa)
+        $path = storage_path('app/' . self::NET_TEST_FILE);
+        $rows = [];
+        if ($fh = @fopen($path, 'c+')) {
+            flock($fh, LOCK_EX);
+            $rows = json_decode(stream_get_contents($fh) ?: '[]', true) ?: [];
+            $rows[] = $row;
+            $rows = array_slice($rows, -1000);
+            ftruncate($fh, 0);
+            rewind($fh);
+            fwrite($fh, json_encode($rows));
+            flock($fh, LOCK_UN);
+            fclose($fh);
+        }
+
+        $rows = collect($rows);
+        $mine = $rows->where('ip', $row['ip'])->reverse()->slice(1, 5)->values();   // tanpa tes ini
+        $today = now()->toDateString();
+        $others = $rows->filter(fn($r) => $r['ip'] !== $row['ip'] && Str::startsWith($r['at'] ?? '', $today))
+            ->groupBy('ip')->map(fn($g, $ip) => [
+                'ip'          => $ip,
+                'tests'       => $g->count(),
+                'upload_mbps' => round($g->pluck('upload_mbps')->filter(fn($x) => $x !== null)->median() ?? 0, 1),
+                'latency_ms'  => round($g->pluck('latency_ms')->filter(fn($x) => $x !== null)->median() ?? 0, 1),
+                'last'        => substr($g->last()['at'] ?? '', 11, 5),
+                'device'      => $g->last()['device'] ?? null,
+            ])->values();
+
+        return response()->json(['ok' => true, 'history' => $mine, 'others' => $others]);
     }
 
     // data karyawan dari hasil scan ID card (QR berisi karid / NRK)
@@ -764,8 +1090,9 @@ class GateController extends Controller
             'slot'      => 'required_if:kind,cont|nullable|in:' . implode(',', array_keys(self::CONT_PHOTO_SLOTS)),
             'upload_id' => 'required|regex:/^[a-z0-9]{12,40}$/',
             'index'     => 'required|integer|min:0',
-            'total'     => 'required|integer|min:1|max:' . (int) ceil(self::MAX_VIDEO_BYTES / self::CHUNK_SIZE),
-            'chunk'     => 'required|file|max:' . (int) (self::CHUNK_SIZE / 1024 + 64),
+            'total'     => 'required|integer|min:1|max:' . (int) ceil(self::MAX_VIDEO_BYTES / (256 * 1024)),
+            'offset'    => 'nullable|integer|min:0|max:' . self::MAX_VIDEO_BYTES,
+            'chunk'     => 'required|file|max:' . (int) (self::chunkSize() / 1024 + 64),
         ]);
 
         $kind = $v['kind'];
@@ -773,6 +1100,9 @@ class GateController extends Controller
         $isVideo = in_array($kind, ['video', 'out_video'], true);
         if ($isOut) {
             $this->checkOutMediaAllowed($cont);
+            if (empty($cont->gate_out_at)) {
+                $this->ensureProcessable($cont);
+            }
             if (!$isVideo && (int) $v['index'] === 0 && count($this->outMedia($cont)[$kind]) >= self::MAX_OUT_PHOTOS) {
                 return response()->json(['success' => false, 'message' => 'Maksimal ' . self::MAX_OUT_PHOTOS . ' foto ' . Str::lower(self::OUT_PHOTO_KINDS[$kind][0]) . '. Hapus salah satu dulu.'], 422);
             }
@@ -784,13 +1114,24 @@ class GateController extends Controller
         }
         $part = "{$dir}/{$cont->contpk}_{$v['upload_id']}.part";
 
-        // potongan pertama memulai file baru; berikutnya harus urut
-        if ((int) $v['index'] === 0) {
-            @unlink($part);
-        } elseif (!file_exists($part)) {
+        // potongan ditulis di posisi byte-nya (offset): potongan yang dikirim ulang (koneksi putus, dicoba ulang
+        // perangkat) menimpa dirinya sendiri, tidak dobel. Tanpa offset (halaman lama): disambung di akhir file.
+        $size = file_exists($part) ? filesize($part) : 0;
+        $offset = isset($v['offset']) ? (int) $v['offset'] : ((int) $v['index'] === 0 ? 0 : $size);
+        if ((int) $v['index'] > 0 && (!file_exists($part) || $offset > $size)) {
             return response()->json(['success' => false, 'message' => 'Upload terputus. Ulangi pengambilan.'], 422);
         }
-        file_put_contents($part, file_get_contents($request->file('chunk')->getRealPath()), FILE_APPEND);
+        $fh = fopen($part, 'c');
+        flock($fh, LOCK_EX);
+        ftruncate($fh, $offset);
+        fseek($fh, $offset);
+        $in = fopen($request->file('chunk')->getRealPath(), 'rb');
+        stream_copy_to_stream($in, $fh);
+        fclose($in);
+        fflush($fh);
+        flock($fh, LOCK_UN);
+        fclose($fh);
+        clearstatcache(true, $part);
 
         $limit = $isVideo ? self::MAX_VIDEO_BYTES : self::MAX_FOTO_BYTES;
         if (filesize($part) > $limit) {
@@ -918,23 +1259,53 @@ class GateController extends Controller
     // ====================================================================
 
     // kolom gate_* dibuat manual di database; selama belum lengkap, form tidak bisa dipakai
+    // daftar kolom table cont, di-cache 10 menit (dipakai tiap request, termasuk tiap potongan upload)
     protected function contColumns(): array
     {
         static $cols = null;
-        return $cols ?? ($cols = Schema::getColumnListing('cont'));
+        return $cols ?? ($cols = Cache::remember('gate:cont-columns', 600, fn() => Schema::getColumnListing('cont')));
+    }
+
+    // ukuran potongan upload: 2 MB, atau lebih kecil kalau upload_max_filesize / post_max_size server lebih kecil
+    public static function chunkSize(): int
+    {
+        $bytes = function ($v) {
+            $v = trim((string) $v);
+            $n = (float) $v;
+            switch (strtolower(substr($v, -1))) {
+                case 'g': $n *= 1024;
+                case 'm': $n *= 1024;
+                case 'k': $n *= 1024;
+            }
+            return (int) $n;
+        };
+        $limits = array_filter([$bytes(ini_get('upload_max_filesize')), $bytes(ini_get('post_max_size'))]);
+        $max = $limits ? min($limits) - 256 * 1024 : self::CHUNK_SIZE;
+        return (int) max(256 * 1024, min(self::CHUNK_SIZE, $max));
     }
 
     protected function gateColumnsReady(): bool
     {
         static $ready = null;
         return $ready ?? ($ready = !array_diff(self::GATE_COLUMNS, $this->contColumns())
-            && Schema::hasTable(self::HISTORY_TABLE));
+            && Cache::remember('gate:history-table', 600, fn() => Schema::hasTable(self::HISTORY_TABLE)));
     }
 
     // petugas security saat gate in (kolom gatein_guard, lihat IN_GUARDS_COLUMN)
     protected function inGuardsReady(): bool
     {
         return in_array(self::IN_GUARDS_COLUMN, $this->contColumns(), true);
+    }
+
+    protected function outGuardsReady(): bool
+    {
+        return in_array(self::OUT_GUARDS_COLUMN, $this->contColumns(), true);
+    }
+
+    // tombol Catat jam tiba: butuh kolom jam tiba & NRK security pencatatnya
+    protected function arriveReady(): bool
+    {
+        return !array_diff([self::ARRIVE_COLUMN, self::ARRIVE_GUARD_COLUMN], $this->contColumns());
     }
 
     protected function signReady(): bool
@@ -1071,6 +1442,19 @@ class GateController extends Controller
         ];
     }
 
+    // filter lokasi di daftar Security; gabungan (12 / 21) ikut tampil di MIF 1 maupun MIF 2
+    const LOKASI_FILTERS = ['' => 'Semua', '1' => 'MIF 1', '2' => 'MIF 2', 'none' => 'Belum dipilih'];
+
+    protected function matchesLokasi($c, string $lokasi): bool
+    {
+        $sps = $c->members->count() > 1 ? $c->members : collect([$c]);
+        switch ($lokasi) {
+            case '':     return true;
+            case 'none': return $sps->every(fn($r) => empty($r->mif_tiba));
+            default:     return $sps->contains(fn($r) => (int) $r->mif_tiba === (int) $lokasi || (int) $r->mif_next === (int) $lokasi);
+        }
+    }
+
     protected function matchesFilter($c, string $filter): bool
     {
         switch ($filter) {
@@ -1096,11 +1480,14 @@ class GateController extends Controller
         ];
         // kolom gate yang sudah ada tetap diambil walau belum lengkap ($ready false),
         // supaya status keluar / ditolak di daftar tetap benar
-        foreach (array_intersect(array_merge(self::GATE_COLUMNS, self::EDIT_COLUMNS, [self::SIGN_COLUMN, self::OUT_MEDIA_COLUMN, self::IN_GUARDS_COLUMN], self::STUFF_COLUMNS), $this->contColumns()) as $col) {
+        foreach (array_intersect(array_merge(self::GATE_COLUMNS, self::EDIT_COLUMNS, [self::SIGN_COLUMN, self::OUT_MEDIA_COLUMN, self::IN_GUARDS_COLUMN, self::OUT_GUARDS_COLUMN, self::ARRIVE_COLUMN, self::ARRIVE_GUARD_COLUMN], self::STUFF_COLUMNS), $this->contColumns()) as $col) {
             $cols[] = 'cont.' . $col;
         }
         if ($this->tripReady()) {
             $cols[] = 'cont.' . self::TRIP_COLUMN;
+        }
+        if (self::arriveMifReady()) {
+            $cols[] = 'cont.' . self::ARRIVE_MIF_COLUMN;
         }
 
         // ekspedisi dipilih EXIM di modal edit shipment plan (cont.angpk -> ang, perusahaan angkutan), kalau kolomnya sudah ada
@@ -1130,7 +1517,7 @@ class GateController extends Controller
         $c->idship = 'SP' . str_pad($c->exportpk, 4, '0', STR_PAD_LEFT);
         $c->type_label = self::TYPE_LABELS[strtolower((string) $c->type)] ?? ($c->type ?: 'Tipe belum diisi');
         $c->contno_fmt = $this->formatContNo($c->contno);
-        // LCL tidak punya no. container: acuannya plat nomor truk
+        // LCL tidak punya no. container: acuannya pelat nomor truk
         $c->is_lcl = $this->isLcl($c);
         $c->ident = $c->is_lcl ? $c->nopol : $c->contno_fmt;
         $c->eta = $eta;
@@ -1155,6 +1542,17 @@ class GateController extends Controller
         // NRK petugas security gate in; nama dari HRD diisi lewat inGuards() hanya untuk container yang dibuka
         $c->in_guard_nrks = array_values(array_filter(array_map('trim', explode(',', (string) ($c->{self::IN_GUARDS_COLUMN} ?? '')))));
         $c->in_guards = [];
+        // NRK petugas security gate out (nama dari HRD diisi lewat outGuards() untuk container yang dibuka)
+        $c->out_guard_nrks = array_values(array_filter(array_map('trim', explode(',', (string) ($c->{self::OUT_GUARDS_COLUMN} ?? '')))));
+        $c->out_guards = [];
+        // jam tiba aktual yang dicatat lebih awal (tombol Catat jam tiba), sebelum Simpan pemeriksaan
+        $c->arrive_at = !empty($c->{self::ARRIVE_COLUMN}) ? Carbon::parse($c->{self::ARRIVE_COLUMN}) : null;
+        $c->arrive_guard_nrk = trim((string) ($c->{self::ARRIVE_GUARD_COLUMN} ?? '')) ?: null;
+        $c->arrive_guard = null;   // {karid, nama, depnm} diisi index() untuk container yang dibuka
+        // lokasi pilihan EXIM (lihat ARRIVE_MIF_COLUMN): mif_tiba = MIF tiba pertama, mif_next = MIF lanjutan (gabungan)
+        $plan = self::mifPlan($c->{self::ARRIVE_MIF_COLUMN} ?? null);
+        $c->mif_tiba = $plan['first'] ?? null;
+        $c->mif_next = $plan['next'] ?? null;
         // truk LCL bersama: SP induk (folder media) & SP lain di truk yang sama, diisi groupTrips / index
         $trip = (int) ($c->{self::TRIP_COLUMN} ?? 0);
         $c->trip = $trip > 0 ? $trip : null;
@@ -1261,7 +1659,7 @@ class GateController extends Controller
         return $answers;
     }
 
-    // syarat simpan kedatangan / perubahan: checklist lengkap, temuan bercatatan, foto & video ada
+    // syarat simpan pemeriksaan / perubahan: checklist lengkap, temuan bercatatan, foto & video ada
     protected function completenessErrors($cont, array $data): array
     {
         $errors = [];
@@ -1426,6 +1824,69 @@ class GateController extends Controller
         $data['gate_escort'] = $people['gate_escort_nrk'][0]['nama'] ?? null;
 
         return $data;
+    }
+
+    /**
+     * Progress stuffing di card: carton fisik masuk container / total carton, semua SP truk dijumlah.
+     * Satu query untuk semua card; kunci & status carton sama dengan API Packing List
+     * (SecurityCheckController::unitKey / unitState): masuk = checked / locked / old, siap = scanned.
+     * $c->stuff = (object) [done, scanned, total, pct] di semua card (total 0 = belum ada carton);
+     * null hanya kalau database packing tidak bisa diakses.
+     */
+    protected function attachStuffProgress($containers): void
+    {
+        $spsOf = fn($c) => $c->members->count() > 1 ? $c->members : collect([$c]);
+        $pks = $containers->flatMap(fn($c) => $spsOf($c)->pluck('contpk'))->map(fn($v) => (int) $v)->unique()->values();
+        $units = collect();
+        $failed = false;
+        try {
+            if ($pks->isNotEmpty()) {
+                $rows = DB::connection('mysql_andon')->table('pack')->leftJoin('po', 'po.popk', '=', 'pack.popk')
+                    ->whereIn('pack.contpk', $pks->all())
+                    ->get(['pack.contpk', 'pack.popk', 'pack.carton', 'pack.part', 'pack.mixno', 'pack.bundlepk', 'pack.status',
+                        'pack.cekdate1', 'pack.cekdate2', 'pack.created_by', 'po.mif']);
+                // MIF carton = pos user pembuat (created_by), cadangan po.mif -- sama dengan Packing List
+                $userPos = [];
+                try {
+                    $userPos = DB::connection('mysql_akses')->table('user')
+                        ->whereIn('userpk', $rows->pluck('created_by')->filter()->unique()->values()->all())->pluck('pos', 'userpk')->all();
+                } catch (\Throwable $e) {
+                }
+                $mifOf = fn($r) => trim((string) (!empty($r->created_by) && isset($userPos[$r->created_by]) && $userPos[$r->created_by] !== ''
+                    ? $userPos[$r->created_by] : ($r->mif ?? '')));
+                $units = $rows
+                    ->groupBy(fn($r) => $r->contpk . '#' . (!empty($r->bundlepk) ? 'b' . $r->bundlepk
+                        : (!empty($r->mixno) ? 'm' . $r->mixno : 'c' . $r->popk . '|' . $r->carton . '|' . (int) $r->part)))
+                    ->map(function ($g) use ($mifOf) {
+                        if ($g->contains(fn($r) => in_array((int) $r->status, [6, 7], true))) {
+                            $state = 'done';
+                        } else {
+                            $state = $g->every(fn($r) => !empty($r->cekdate1)) ? 'scanned' : 'pending';
+                        }
+                        $mifs = $g->map($mifOf)->filter(fn($m) => $m !== '')->unique()->sort()->values()->all();
+                        return (object) ['contpk' => (int) $g->first()->contpk, 'state' => $state, 'mif' => $mifs ? implode('/', $mifs) : '-'];
+                    })
+                    ->groupBy('contpk');
+            }
+        } catch (\Throwable $e) {
+            $failed = true;   // database packing tidak bisa diakses: progress tidak tampil
+        }
+
+        foreach ($containers as $c) {
+            $list = $spsOf($c)->flatMap(fn($s) => $units->get((int) $s->contpk, collect()));
+            $total = $list->count();
+            $done = $list->where('state', 'done')->count();
+            $c->stuff = $failed ? null : (object) [
+                'done'    => $done,
+                'scanned' => $list->where('state', 'scanned')->count(),
+                'total'   => $total,
+                'pct'     => $total ? (int) floor($done / $total * 100) : 0,
+                // per MIF: [mif => (object) {done, total}], urut MIF (carton Mix lintas MIF: "1/2")
+                'mifs'    => $list->groupBy('mif')->sortKeys()->map(fn($u) => (object) [
+                    'done' => $u->where('state', 'done')->count(), 'total' => $u->count(),
+                ])->all(),
+            ];
+        }
     }
 
     /**
@@ -1652,13 +2113,257 @@ class GateController extends Controller
         return $ready ?? ($ready = Schema::hasTable(self::STUFFING_TABLE));
     }
 
+    /**
+     * Tahap proses container untuk card: Tiba -> Periksa -> Muat -> Seal -> Keluar (ditolak: Tiba -> Ditolak -> Keluar).
+     * [[label, state, info, pct, missing]]: state done / current / todo / fail; info = jam tahap selesai / keterangan;
+     * pct = persentase data wajib tahap itu yang sudah diisi; missing = daftar isian wajib yang belum ada.
+     * Centang carton opsional (bisa dilewati kalau data output finishing bermasalah), tidak dihitung.
+     */
+    public static function stages($c): array
+    {
+        $hm = fn($at) => $at ? Carbon::parse($at)->format('H:i') : null;
+        $rejected = $c->status === 'rejected' || ($c->departed_at && ($c->gate_result ?? null) !== null && (int) $c->gate_result === 0);
+        $tiba = $c->arrive_at ?? $c->arrived_at;
+        $stuff = $c->stuff ?? null;
+        $loaded = ($stuff && $stuff->total && $stuff->done === $stuff->total) || !empty($c->gate_close_at);
+        $door = $c->door ?? ($c->stuffing->active ?? null);   // card: kunjungan aktif; halaman container: stuffingState
+        $loading = !$loaded && (!empty($door) || !empty($c->gate_load_at) || ($stuff && $stuff->done > 0));
+        $sealed = !empty($c->gate_close_at) || count($c->seal_steps ?? []) >= count(self::SEAL_STEPS);
+
+        // kelengkapan data per tahap: [label isian => nilai 0..1]
+        $has = fn($v) => is_array($v) ? (count($v) ? 1 : 0) : (trim((string) $v) !== '' ? 1 : 0);
+        $checkTotal = collect(self::CHECKLIST)->sum(fn($sec) => collect($sec['groups'])->sum(fn($g) => count($g['items'])));
+        $photos = $c->cont_photos ?? [];
+        $out = $c->out_media ?? [];
+        $signs = $c->signs ?? [];
+        $fill = [
+            'tiba' => ['Jam tiba' => $tiba ? 1 : 0, 'Security pencatat' => $c->arrived_at || !empty($c->arrive_guard_nrk) ? 1 : 0],
+            'periksa' => array_merge(
+                $c->is_lcl ? [] : ['No. container' => $has($c->contno ?? '')],
+                ['Nama driver' => $has($c->gate_driver ?? ''), 'No. SIM' => $has($c->gate_sim_no ?? ''),
+                    'Masa berlaku SIM' => $has($c->gate_sim_exp ?? ''), 'Foto identitas' => $has($c->gate_foto_id ?? '')],
+                collect(self::CONT_PHOTO_SLOTS)->mapWithKeys(fn($v, $slot) => ['Foto ' . Str::lower($v[0]) => !empty($photos[$slot]) ? 1 : 0])->all(),
+                ['Video container' => $has($c->gate_video ?? ''),
+                    'Pemeriksaan' => $checkTotal ? min(1, count($c->answers ?? []) / $checkTotal) : 1,
+                    'Hasil' => ($c->gate_result ?? null) !== null ? 1 : 0, 'Petugas security' => $has($c->in_guard_nrks ?? [])]),
+            'muat' => ['Lokasi muat' => $has($c->gate_lokasi ?? ''), 'Negara tujuan' => $has($c->gate_country ?? ''),
+                'Jam buka' => $has($c->gate_open_at ?? ''), 'Jam mulai muat' => $has($c->gate_load_at ?? ''),
+                'Petugas muat' => $has($c->loaders ?? []), 'Petugas security' => $has($c->guards ?? [])],
+            'seal' => array_merge(
+                ['Langkah seal' => min(1, count($c->seal_steps ?? []) / max(1, count(self::SEAL_STEPS)))],
+                collect(self::SEAL_PEOPLE)->mapWithKeys(fn($label, $col) => [$label => $has($c->{$col . '_nrk'} ?? '')])->all(),
+                collect(self::OUT_PHOTO_KINDS)->filter(fn($k, $kind) => $k[2] && !in_array($kind, self::OUT_EXIT_KINDS, true))
+                    ->mapWithKeys(fn($k, $kind) => ['Foto ' . Str::lower($k[0]) => !empty($out[$kind]) ? 1 : 0])->all(),
+                ['Video seal' => $has($out['out_video'] ?? '')],
+                collect(self::SIGNERS)->mapWithKeys(fn($label, $key) => ['TTD ' . $label => !empty($signs[$key]) ? 1 : 0])->all()),
+            'keluar' => ['Foto container keluar' => !empty($out['out_exit']) ? 1 : 0, 'Petugas security' => $has($c->out_guard_nrks ?? []),
+                'Jam keluar' => $c->departed_at ? 1 : 0],
+        ];
+        if ($rejected) {
+            $fill['keluar'] = ['Petugas security' => $has($c->out_guard_nrks ?? []), 'Jam keluar' => $c->departed_at ? 1 : 0];
+        }
+        $pct = fn($key) => (int) floor(array_sum($fill[$key]) / max(1, count($fill[$key])) * 100);
+        $miss = fn($key) => array_keys(array_filter($fill[$key], fn($v) => $v < 1));
+
+        $steps = [['Tiba', $tiba ? 'done' : 'todo', $hm($tiba), $pct('tiba'), $miss('tiba')]];
+        if ($rejected) {
+            $steps[] = ['Ditolak', 'fail', $hm($c->arrived_at), $pct('periksa'), $miss('periksa')];
+        } else {
+            $steps[] = ['Periksa', $c->arrived_at ? 'done' : 'todo', $hm($c->arrived_at), $pct('periksa'), $miss('periksa')];
+            $steps[] = ['Muat', $loaded ? 'done' : ($loading ? 'current' : 'todo'),
+                $loaded ? $hm($c->gate_load_at ?? null) : (!empty($door) ? self::doorLabel((int) $door->mif, (int) $door->pintu) : null), $pct('muat'), $miss('muat')];
+            $steps[] = ['Seal', $sealed ? 'done' : 'todo', $sealed ? $hm($c->gate_close_at ?? null) : null, $pct('seal'), $miss('seal')];
+        }
+        $steps[] = ['Keluar', $c->departed_at ? 'done' : 'todo', $hm($c->departed_at), $pct('keluar'), $miss('keluar')];
+
+        // tahap berikutnya yang belum selesai = sedang dikerjakan (kalau belum ada yang ditandai)
+        if (!$c->departed_at && !in_array('current', array_column($steps, 1), true)) {
+            foreach ($steps as $i => $st) {
+                if ($st[1] === 'todo') {
+                    $steps[$i][1] = 'current';
+                    break;
+                }
+            }
+        }
+        return $steps;
+    }
+
+    /** nama pintu yang diisi security (halaman Pintu): [mif => [pintu => nama]] */
+    public static function doorNames(): array
+    {
+        static $names = null;
+        if ($names === null) {
+            $raw = @file_get_contents(storage_path('app/' . self::DOOR_NAMES_FILE));
+            $names = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
+        }
+        return $names;
+    }
+
+    public static function saveDoorName(int $mif, int $pintu, ?string $name): void
+    {
+        $path = storage_path('app/' . self::DOOR_NAMES_FILE);
+        $fh = fopen($path, 'c+');
+        flock($fh, LOCK_EX);
+        $names = json_decode(stream_get_contents($fh) ?: '[]', true) ?: [];
+        if ($name === null || $name === '') {
+            unset($names[$mif][$pintu]);
+        } else {
+            $names[$mif][$pintu] = $name;
+        }
+        $names = array_filter($names);
+        ftruncate($fh, 0);
+        rewind($fh);
+        fwrite($fh, json_encode($names, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        flock($fh, LOCK_UN);
+        fclose($fh);
+        @chmod($path, 0666);
+    }
+
+    /**
+     * Label pintu di semua tampilan & pesan: "Dock Timur (P1)" kalau sudah diberi nama, selain itu "Pintu 1".
+     * Nomor pintu tetap yang disimpan di data stuffing.
+     */
+    public static function doorLabel(int $mif, int $pintu): string
+    {
+        $name = trim((string) (self::doorNames()[$mif][$pintu] ?? ''));
+        return $name !== '' ? "{$name} (P{$pintu})" : "Pintu {$pintu}";
+    }
+
+    // nama akun pos security, mis. 1 -> "Security1" (dipakai sebagai pemilik centang carton & pesan)
+    public static function posLabel(int $pos): string
+    {
+        $login = array_search($pos, self::SECURITY_POS, true);
+        return $login !== false ? Str::ucfirst($login) : 'Security pos ' . $pos;
+    }
+
+    /**
+     * Lokasi akun security yang login (mysql_akses user.pos, mis. Security1 = 1). Akun bukan pos security: null
+     * (bebas mengubah semua petugas).
+     */
+    protected function securityPos(): ?int
+    {
+        static $pos = false;
+        if ($pos === false) {
+            $pos = null;
+            if ($this->posMif() !== null) {
+                $v = DB::connection('mysql_akses')->table('user')->where('userpk', Session::get('userpk'))->value('pos');
+                $pos = $v !== null && $v !== '' ? (int) $v : $this->posMif();
+            }
+        }
+        return $pos;
+    }
+
+    // daftar petugas yang dibatasi lokasi (ownPeople): input => [kolom cont, jenis nilai, label]; petugas seal tidak dibatasi
+    protected function peopleFields(): array
+    {
+        return [
+            'gate_loaders'    => ['gate_loaders', 'json', 'Petugas muat'],
+            'gate_guards'     => ['gate_guards', 'json', 'Petugas security'],
+            'gate_in_guards'  => [self::IN_GUARDS_COLUMN, 'csv', 'Petugas security gate in'],
+            'gate_out_guards' => [self::OUT_GUARDS_COLUMN, 'csv', 'Petugas security gate out'],
+        ];
+    }
+
+    // nilai kolom petugas -> [token => nama] (token = personToken: "012345" / "hl:012345")
+    protected function peopleTokens(string $type, $value, $cont = null, string $col = ''): array
+    {
+        if ($type === 'json') {
+            $out = [];
+            foreach (json_decode((string) $value, true) ?: [] as $p) {
+                if (!empty($p['karid'])) {
+                    $out[self::personToken($p)] = $p['nama'] ?? ('NRK ' . $p['karid']);
+                }
+            }
+            return $out;
+        }
+        $nrks = array_values(array_filter(array_map('trim', explode(',', (string) $value))));
+        $name = $type === 'one' && $cont ? trim((string) ($cont->{substr($col, 0, -4)} ?? '')) : '';
+        return array_combine($nrks, array_map(fn($n) => $name !== '' ? $name : 'NRK ' . $n, $nrks)) ?: [];
+    }
+
+    /** lokasi department karyawan (dep.lokasi, HRD / harian lepas) per token: [token => lokasi|null] */
+    protected function peopleLokasi(array $tokens): array
+    {
+        $ids = ['hrd' => [], 'hl' => []];
+        foreach ($tokens as $t) {
+            $hl = Str::startsWith($t, 'hl:');
+            $ids[$hl ? 'hl' : 'hrd'][] = $hl ? substr($t, 3) : $t;
+        }
+        $out = [];
+        foreach (['hrd' => 'mysql_hrd', 'hl' => 'mysql_hl'] as $src => $conn) {
+            if (!$ids[$src]) {
+                continue;
+            }
+            try {
+                $rows = DB::connection($conn)->table('kar')->leftJoin('dep', 'dep.deppk', '=', 'kar.deppk')
+                    ->whereIn('kar.karid', array_unique($ids[$src]))->pluck('dep.lokasi', 'kar.karid');
+            } catch (\Throwable $e) {
+                continue;   // database karyawan tidak bisa diakses: lokasi tidak diketahui (tidak dibatasi)
+            }
+            foreach ($rows as $karid => $lok) {
+                $out[($src === 'hl' ? 'hl:' : '') . $karid] = $lok !== null && $lok !== '' ? (int) $lok : null;
+            }
+        }
+        return $out;
+    }
+
+    /** lokasi petugas yang tampil di halaman container (untuk menyembunyikan tombol hapus / ganti) */
+    protected function selectedPeopleLokasi($c): array
+    {
+        $tokens = [];
+        foreach ($this->peopleFields() as [$col, $type]) {
+            $tokens = array_merge($tokens, array_keys($this->peopleTokens($type, $c->$col ?? null)));
+        }
+        return $tokens ? $this->peopleLokasi(array_unique($tokens)) : [];
+    }
+
+    /**
+     * Sebelum data petugas disimpan ($data = kolom yang akan diupdate): petugas yang dihapus / diganti hanya boleh
+     * yang lokasi department-nya (dep.lokasi) sama dengan pos akun security yang login (Security1 = lokasi 1, dst.).
+     * Akun bukan pos security & karyawan yang lokasinya tidak diketahui: bebas. Melanggar -> ValidationException.
+     */
+    protected function ownPeople($cont, array &$data): void
+    {
+        $me = $this->securityPos();
+        if ($me === null) {
+            return;
+        }
+        $removed = [];
+        foreach ($this->peopleFields() as $input => [$col, $type, $label]) {
+            if (!array_key_exists($col, $data)) {
+                continue;
+            }
+            $gone = array_diff_key($this->peopleTokens($type, $cont->$col ?? null, $cont, $col), $this->peopleTokens($type, $data[$col]));
+            if ($gone) {
+                $removed[$input] = [$label, $gone];
+            }
+        }
+        if (!$removed) {
+            return;
+        }
+        $lokasi = $this->peopleLokasi(array_merge(...array_map(fn($r) => array_keys($r[1]), array_values($removed))));
+        $errors = [];
+        foreach ($removed as $input => [$label, $gone]) {
+            foreach ($gone as $token => $nama) {
+                $lok = $lokasi[$token] ?? null;
+                if ($lok !== null && $lok !== $me) {
+                    $who = self::posLabel($lok);
+                    $errors[$input][] = "{$nama} di {$label} karyawan MIF {$lok}. Hanya akun {$who} yang bisa menghapus / mengganti.";
+                }
+            }
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
     // pos MIF dari akun login security (Security1 = MIF 1, Security2 = MIF 2); akun lain: null (boleh semua MIF)
     protected function posMif(?string $login = null): ?int
     {
         return self::SECURITY_POS[Str::lower(trim((string) ($login ?? Session::get('login'))))] ?? null;
     }
 
-    // acuan container di papan pintu: no. container, LCL pakai plat truk
+    // acuan container di papan pintu: no. container, LCL pakai pelat truk
     protected function identOf($c): string
     {
         $ident = $this->isLcl($c) ? $c->nopol : $this->formatContNo($c->contno);
@@ -1687,13 +2392,18 @@ class GateController extends Controller
             $gateLogin = !empty($c->gate_userpk)
                 ? DB::connection('mysql_akses')->table('user')->where('userpk', $c->gate_userpk)->value('login')
                 : null;
+            // pos security yang mencatat gate in; tidak diketahui -> lokasi tiba pilihan EXIM (cont.mif_tiba)
             $mif = $this->posMif($gateLogin);
+            if ($mif === null) {
+                $mif = self::mifPlan($c->{self::ARRIVE_MIF_COLUMN} ?? null)['first'] ?? null;
+            }
         }
 
         $logins = DB::connection('mysql_akses')->table('user')
             ->whereIn('userpk', $visits->pluck('masuk_userpk')->merge($visits->pluck('keluar_userpk'))->filter()->unique())
             ->pluck('login', 'userpk');
-        $history = $visits->map(function ($v) use ($logins) {
+        $history = $visits->map(function ($v) use ($logins, $c) {
+            $v->fotos = $this->visitPhotos((int) $c->contpk, (int) $v->stfpk, $v->foto ?? null);   // dokumentasi pindah MIF
             $v->masuk = Carbon::parse($v->masuk_at);
             $v->keluar = $v->keluar_at ? Carbon::parse($v->keluar_at) : null;
             $v->masuk_by = $logins[$v->masuk_userpk] ?? null;
@@ -1713,6 +2423,7 @@ class GateController extends Controller
             'active'   => $active ? $history->firstWhere('stfpk', $active->stfpk) : null,
             'mif'      => $mif,
             'transit'  => !$active && $last && $last->status === 'pindah',
+            'received' => !$active && $last && $last->status === 'diterima',   // pindahan sudah diterima, belum masuk pintu
             'finished' => !$active && $last && $last->status === 'selesai',
             'last'     => $last ? $history->first() : null,
             'history'  => $history,
@@ -1813,21 +2524,98 @@ class GateController extends Controller
         $events = [];
         foreach ($rows as $r) {
             $base = ['contpk' => $r->contpk, 'ident' => $this->identOf($r), 'mif' => (int) $r->mif, 'pintu' => (int) $r->pintu];
+            if ($r->status === 'diterima') {
+                if (Carbon::parse($r->masuk_at)->gte($today)) {
+                    $events[] = $base + ['at' => Carbon::parse($r->masuk_at), 'kind' => 'terima', 'text' => 'Kedatangan pindahan diterima', 'by' => $logins[$r->masuk_userpk] ?? null, 'note' => null, 'fotos' => []];
+                }
+                continue;
+            }
             if ((int) $r->pintu > 0 && Carbon::parse($r->masuk_at)->gte($today)) {
-                $events[] = $base + ['at' => Carbon::parse($r->masuk_at), 'kind' => 'masuk', 'text' => 'Masuk pintu ' . $r->pintu, 'by' => $logins[$r->masuk_userpk] ?? null, 'note' => null];
+                $events[] = $base + ['at' => Carbon::parse($r->masuk_at), 'kind' => 'masuk', 'text' => 'Masuk ' . self::doorLabel((int) $r->mif, (int) $r->pintu), 'by' => $logins[$r->masuk_userpk] ?? null, 'note' => null];
             }
             if ($r->keluar_at && Carbon::parse($r->keluar_at)->gte($today)) {
                 $text = [
-                    'pindah' => 'Pindah ke MIF ' . $r->tujuan_mif . ((int) $r->pintu ? '' : ' (tanpa pintu)'),
+                    'pindah' => (\Illuminate\Support\Str::startsWith((string) $r->catatan, 'Dikembalikan') ? 'Dikembalikan ke MIF ' : 'Pindah ke MIF ') . $r->tujuan_mif
+                        . ((int) $r->pintu ? '' : ' (tanpa pintu)'),
                     'keluar' => 'Keluar pabrik',
                     'batal'  => 'Pintu dikosongkan (salah pilih)',
                     'selesai' => 'Selesai muat, keluar dari pintu',
                 ][$r->status] ?? $r->status;
-                $events[] = $base + ['at' => Carbon::parse($r->keluar_at), 'kind' => $r->status, 'text' => $text, 'by' => $logins[$r->keluar_userpk] ?? null, 'note' => $r->catatan];
+                $events[] = $base + ['at' => Carbon::parse($r->keluar_at), 'kind' => $r->status, 'text' => $text, 'by' => $logins[$r->keluar_userpk] ?? null, 'note' => $r->catatan,
+                    'fotos' => $r->status === 'pindah' ? $this->visitPhotos((int) $r->contpk, (int) $r->stfpk, $r->foto ?? null) : []];
             }
         }
         usort($events, fn($a, $b) => $b['at'] <=> $a['at']);
         return array_map(fn($e) => (object) $e, $events);
+    }
+
+    /**
+     * Container sedang dalam perjalanan pindah MIF (kunjungan terakhir "pindah", belum diterima MIF tujuan)?
+     * Selama itu proses lain (pintu, muat, seal, centang carton, keluar) dikunci untuk semua pos.
+     */
+    protected function transitVisit(int $contpk): ?object
+    {
+        if (!$this->doorsReady()) {
+            return null;
+        }
+        $last = DB::table(self::STUFFING_TABLE)->where('contpk', $contpk)->orderByDesc('stfpk')->first();
+        return $last && $last->status === 'pindah' && (int) $last->aktif !== 1 ? $last : null;
+    }
+
+    protected function ensureNotInTransit($cont): void
+    {
+        $t = $this->transitVisit((int) $cont->contpk);
+        abort_if($t, 422, $t ? "Container sedang pindah ke MIF {$t->tujuan_mif}. Security MIF {$t->tujuan_mif} harus menekan Terima kedatangan dulu." : '');
+    }
+
+    /**
+     * MIF tempat container sekarang: kunjungan terakhir (pindah = tujuan), atau pos security yang mencatat gate in.
+     */
+    protected function currentMif($cont): ?int
+    {
+        if ($this->doorsReady()) {
+            $last = DB::table(self::STUFFING_TABLE)->where('contpk', $cont->contpk)->orderByDesc('stfpk')->first();
+            if ($last) {
+                return (int) ($last->status === 'pindah' && $last->tujuan_mif ? $last->tujuan_mif : $last->mif);
+            }
+        }
+        $login = !empty($cont->gate_userpk) ? DB::connection('mysql_akses')->table('user')->where('userpk', $cont->gate_userpk)->value('login') : null;
+        return $this->posMif($login);
+    }
+
+    /**
+     * Muat, centang carton, seal & gate out hanya oleh security pos MIF tempat container berada (factory terakhir) dan
+     * tidak saat dalam perjalanan pindah MIF. Akun bukan pos security: bebas.
+     */
+    protected function ensureProcessable($cont): void
+    {
+        $this->ensureNotInTransit($cont);
+        $pos = $this->posMif();
+        if ($pos === null) {
+            return;
+        }
+        $mif = $this->currentMif($cont);
+        abort_if($mif !== null && $mif !== $pos, 403, "Container ada di MIF {$mif}. Muat, seal dan gate out dicatat oleh security MIF {$mif}.");
+    }
+
+    // proses muat / seal / keluar boleh dikerjakan akun ini? (tampilan & Simpan perubahan mode edit)
+    protected function processLocked($cont): bool
+    {
+        if ($this->transitVisit((int) $cont->contpk)) {
+            return true;
+        }
+        $pos = $this->posMif();
+        $mif = $pos !== null ? $this->currentMif($cont) : null;
+        return $pos !== null && $mif !== null && $mif !== $pos;
+    }
+
+    // catatan "diterima di MIF" (pindahan, belum di pintu) ditutup saat masuk pintu / pindah lagi / keluar
+    protected function closeReceived(int $contpk, Carbon $at): void
+    {
+        if ($this->doorsReady()) {
+            DB::table(self::STUFFING_TABLE)->where('contpk', $contpk)->where('status', 'diterima')->whereNull('keluar_at')
+                ->update(['keluar_at' => $at, 'keluar_userpk' => Session::get('userpk')]);
+        }
     }
 
     // tutup kunjungan pintu yang masih aktif (dipanggil saat container keluar pabrik)
@@ -1847,11 +2635,17 @@ class GateController extends Controller
     // petugas security gate in yang tersimpan (NRK) -> [{karid, nama, depnm, src}]; HRD tidak bisa diakses: NRK saja
     protected function inGuards($c): array
     {
-        if (empty($c->in_guard_nrks)) {
+        return $this->guardList($c->in_guard_nrks ?? []);
+    }
+
+    // daftar NRK petugas security (gate in / gate out) -> [{karid, nama, depnm, src}]; HRD tidak bisa diakses: NRK saja
+    protected function guardList(array $nrks): array
+    {
+        if (!$nrks) {
             return [];
         }
         try {
-            $emps = $this->employees($c->in_guard_nrks);
+            $emps = $this->employees($nrks);
         } catch (\Throwable $e) {
             $emps = [];
         }
@@ -1860,7 +2654,7 @@ class GateController extends Controller
             'nama'  => $emps[$nrk]->nama ?? 'NRK ' . $nrk,
             'depnm' => $emps[$nrk]->depnm ?? null,
             'src'   => 'hrd',
-        ], $c->in_guard_nrks);
+        ], $nrks);
     }
 
     // petugas seal yang tersimpan: kolom => {karid, nama, depnm}; data lama tanpa NRK hanya punya nama
@@ -1913,7 +2707,7 @@ class GateController extends Controller
         return preg_match('/^([A-Z]{4})(\d{6})(\d)$/', $clean, $m) ? "{$m[1]} {$m[2]} {$m[3]}" : $no;
     }
 
-    // $guardsRequired: petugas security gate in wajib (simpan kedatangan); edit data lama boleh kosong
+    // $guardsRequired: petugas security gate in wajib (simpan pemeriksaan); edit data lama boleh kosong
     protected function validateTruck(Request $request, bool $final, ?bool $guardsRequired = null): array
     {
         $guardsRequired = $guardsRequired ?? $final;
@@ -1944,7 +2738,7 @@ class GateController extends Controller
         $text = fn($key) => isset($v[$key]) && trim($v[$key]) !== '' ? trim($v[$key]) : null;
         $answers = $this->parseChecklist($v['checklist'] ?? null);
 
-        // plat nomor truk (nopol) diisi EXIM di shipment plan, tidak diubah security
+        // pelat nomor truk (nopol) diisi EXIM di shipment plan, tidak diubah security
         $data = [
             // perusahaan angkutan = forwarder dari shipment plan; unit pemuat bawaan Finishing
             'gate_transporter' => $this->forwarderName($request->route('contpk')),
@@ -1957,23 +2751,9 @@ class GateController extends Controller
             'gate_result'      => isset($v['gate_result']) && $v['gate_result'] !== '' ? (int) $v['gate_result'] : null,
             'gate_result_note' => $text('gate_result_note'),
         ];
-        // petugas security saat gate in (wajib saat simpan kedatangan, kalau kolomnya sudah ada)
+        // petugas security saat gate in (wajib saat simpan pemeriksaan, kalau kolomnya sudah ada)
         if ($this->inGuardsReady()) {
-            $request->validate([
-                'gate_in_guards'   => ($guardsRequired ? 'required|' : 'nullable|') . 'array|max:' . self::MAX_GUARDS,
-                'gate_in_guards.*' => 'string|max:100',
-            ], [
-                'gate_in_guards.required' => 'Scan ID card / cari minimal 1 petugas security.',
-                'gate_in_guards.max'      => 'Petugas security maksimal ' . self::MAX_GUARDS . ' orang.',
-            ]);
-            $errors = [];
-            $lists = ['gate_in_guards' => $this->parsePeople((array) $request->input('gate_in_guards', []), self::PEOPLE_SOURCES['gate_in_guards'], 'gate_in_guards', $errors)];
-            $people = $this->resolvePeople($lists, $errors);
-            if ($errors) {
-                throw ValidationException::withMessages($errors);
-            }
-            // cukup NRK (kolom varchar 100); nama & department dibaca ulang dari HRD saat ditampilkan
-            $data[self::IN_GUARDS_COLUMN] = $people['gate_in_guards'] ? implode(',', array_column($people['gate_in_guards'], 'karid')) : null;
+            $data[self::IN_GUARDS_COLUMN] = $this->validateGuards($request, 'gate_in_guards', $guardsRequired);
         }
         // no. container dari shipment plan; security hanya boleh mengisi kalau masih kosong
         if (!empty($v['contno'])) {
@@ -1981,6 +2761,26 @@ class GateController extends Controller
         }
 
         return $this->applyContNo($request->route('contpk'), $data);
+    }
+
+    // petugas security (gate_in_guards / gate_out_guards) dari scan ID card / cari -> "NRK,NRK" atau null
+    protected function validateGuards(Request $request, string $field, bool $required): ?string
+    {
+        $request->validate([
+            $field        => ($required ? 'required|' : 'nullable|') . 'array|max:' . self::MAX_GUARDS,
+            $field . '.*' => 'string|max:100',
+        ], [
+            $field . '.required' => 'Scan ID card / cari minimal 1 petugas security.',
+            $field . '.max'      => 'Petugas security maksimal ' . self::MAX_GUARDS . ' orang.',
+        ]);
+        $errors = [];
+        $lists = [$field => $this->parsePeople((array) $request->input($field, []), self::PEOPLE_SOURCES[$field], $field, $errors)];
+        $people = $this->resolvePeople($lists, $errors);
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+        // cukup NRK (kolom varchar 100); nama & department dibaca ulang dari HRD saat ditampilkan
+        return $people[$field] ? implode(',', array_column($people[$field], 'karid')) : null;
     }
 
     protected function forwarderName($contpk): ?string
@@ -2030,6 +2830,50 @@ class GateController extends Controller
     // ====================================================================
     // Truk LCL bersama (lihat TRIP_COLUMN); grup ditentukan Manager EXIM, logika data di App\Services\LclTrip
     // ====================================================================
+
+    /**
+     * Nilai cont.mif_tiba -> ['first' => MIF tiba pertama, 'next' => MIF lanjutan (gabungan) / null]; null kalau kosong / tidak valid.
+     * 1 / 2 = satu MIF, 12 / 21 = gabungan (digit pertama = tiba pertama).
+     */
+    public static function mifPlan($value): ?array
+    {
+        $v = (int) $value;
+        if (isset(self::DOORS[$v])) {
+            return ['first' => $v, 'next' => null];
+        }
+        $first = intdiv($v, 10);
+        $next = $v % 10;
+        return $v >= 10 && $v < 100 && $first !== $next && isset(self::DOORS[$first], self::DOORS[$next])
+            ? ['first' => $first, 'next' => $next] : null;
+    }
+
+    // rute lokasi untuk kartu / form: "MIF 1", gabungan "MIF 1 → MIF 2"; null kalau EXIM belum memilih
+    public static function mifRoute($c): ?string
+    {
+        if (empty($c->mif_tiba)) {
+            return null;
+        }
+        return 'MIF ' . $c->mif_tiba . (!empty($c->mif_next) ? ' → MIF ' . $c->mif_next : '');
+    }
+
+    // kolom cont.mif_tiba sudah ada (lihat ARRIVE_MIF_COLUMN); dipakai juga ShipplanController & email pengingat
+    public static function arriveMifReady(): bool
+    {
+        static $ready = null;
+        if ($ready === null) {
+            // hanya hasil "sudah ada" yang di-cache, supaya langsung aktif begitu kolom ditambahkan
+            $ready = \Illuminate\Support\Facades\Cache::get('gate:mif-tiba-column')
+                || \Illuminate\Support\Facades\Schema::hasColumn('cont', self::ARRIVE_MIF_COLUMN);
+            if ($ready) {
+                try {
+                    \Illuminate\Support\Facades\Cache::put('gate:mif-tiba-column', true, 3600);
+                } catch (\Throwable $e) {
+                    // folder cache tidak bisa ditulis user ini (mis. CLI vs web server): cukup tanpa cache
+                }
+            }
+        }
+        return $ready;
+    }
 
     protected function tripReady(): bool
     {
@@ -2181,6 +3025,27 @@ class GateController extends Controller
     protected function mediaFolder($contpk): string
     {
         return public_path('upload/gate/' . (int) $contpk);
+    }
+
+    // kolom foto dokumentasi pindah MIF (cont_stuffing.foto, JSON daftar nama file) sudah ada?
+    protected function visitFotoReady(): bool
+    {
+        static $ready = null;
+        return $ready ?? ($ready = $this->doorsReady() && Schema::hasColumn(self::STUFFING_TABLE, 'foto'));
+    }
+
+    /**
+     * Foto dokumentasi pindah MIF satu kunjungan (cont_stuffing.stfpk) -> [url, ...]. Dari kolom foto (JSON nama file);
+     * data lama / kolom belum ada: cari file pindah_<stfpk>_*.jpg di folder media container.
+     */
+    protected function visitPhotos(int $contpk, int $stfpk, ?string $foto = null): array
+    {
+        $files = json_decode((string) $foto, true);
+        if (!is_array($files) || !$files) {
+            $files = array_map('basename', glob($this->mediaFolder($contpk) . "/pindah_{$stfpk}_*") ?: []);
+            sort($files);
+        }
+        return array_values(array_map(fn($f) => asset('public/upload/gate/' . $contpk . '/' . basename($f)), array_filter($files, 'is_string')));
     }
 
     protected function deleteMedia($contpk, ?string $file): void

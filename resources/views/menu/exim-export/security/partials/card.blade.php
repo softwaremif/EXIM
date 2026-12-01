@@ -9,8 +9,15 @@
         $etaText = 'Keluar ' . $c->departed_at->format('H:i') . ' · ' . $c->departed_at->isoFormat('D MMM');
         $action = 'Lihat data ›';
     } elseif ($c->arrived_at) {
-        $etaText = 'Tiba ' . $c->arrived_at->format('H:i') . ' · ' . $c->arrived_at->isoFormat('D MMM');
+        // gate in = jam Catat jam tiba (gate_arrive_at); data lama tanpa jam tiba: jam Simpan pemeriksaan (actcontdate)
+        $etaText = !empty($c->arrive_at)
+            ? 'Gate in ' . $c->arrive_at->format('H:i') . ' · periksa ' . $c->arrived_at->format('H:i') . ' · ' . $c->arrive_at->isoFormat('D MMM')
+            : 'Gate in ' . $c->arrived_at->format('H:i') . ' · ' . $c->arrived_at->isoFormat('D MMM');
         $action = 'Catat keluar ›';
+    } elseif (!empty($c->arrive_at)) {
+        // jam tiba sudah dicatat (tombol Catat jam tiba), pemeriksaan belum disimpan
+        $etaText = 'Gate in ' . $c->arrive_at->format('H:i') . ' · pemeriksaan belum disimpan';
+        $action = 'Lengkapi data ›';
     } elseif ($c->eta) {
         if ($c->eta_days < 0) {
             $etaText = 'Lewat ' . abs($c->eta_days) . ' hari · ECA ' . $c->eta->isoFormat('D MMM');
@@ -27,23 +34,23 @@
 <div class="sg-card {{ $isSelected ? 'is-selected' : '' }}">
     <div class="sg-card__top">
         <div>
-            {{-- acuan: no. container; LCL (tanpa container) pakai plat nomor truk --}}
+            {{-- acuan: no. container; LCL (tanpa container) pakai pelat nomor truk --}}
             <a class="sg-card__link" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $c->contpk])) }}">
                 @if ($c->ident)
                     <p class="sg-card__no">{{ $c->ident }}</p>
                 @else
-                    <p class="sg-card__no is-empty">{{ $c->is_lcl ? 'Plat truk belum diisi EXIM' : 'No. container belum diisi' }}</p>
+                    <p class="sg-card__no is-empty">{{ $c->is_lcl ? 'Pelat truk belum diisi EXIM' : 'No. container belum diisi' }}</p>
                 @endif
             </a>
             <span class="sg-card__type">
                 <span class="sg-kind {{ $c->is_lcl ? 'sg-kind--lcl' : '' }}">{{ $c->is_lcl ? 'LCL' : 'Container' }}</span>
-                {{ $c->is_lcl ? 'Plat truk' : $c->type_label }} · Export{{ $sps->count() > 1 ? ' · ' . $sps->count() . ' SP' : '' }}
+                {{ $c->is_lcl ? 'Pelat truk' : $c->type_label }} · Export{{ $sps->count() > 1 ? ' · ' . $sps->count() . ' SP' : '' }}
             </span>
         </div>
         <span class="sg-card__badges">
             @include('menu.exim-export.security.partials.badge', ['status' => $c->status])
             @if (!empty($c->door))
-                <span class="sg-door-tag">MIF {{ $c->door->mif }} · Pintu {{ $c->door->pintu }}</span>
+                <span class="sg-door-tag">MIF {{ $c->door->mif }} · {{ \App\Http\Controllers\Security\GateController::doorLabel((int) $c->door->mif, (int) $c->door->pintu) }}</span>
             @endif
         </span>
     </div>
@@ -53,14 +60,67 @@
         <dt>Forwarder</dt><dd>{{ $join('fwdnm') ?: '-' }}</dd>
         <dt>Ekspedisi</dt><dd>{{ $join('ekspedisinm') ?: '-' }}</dd>
         <dt>PIC EXIM</dt><dd>{{ $join('pic') ?: '-' }}</dd>
+        {{-- lokasi tiba pertama pilihan EXIM (cont.mif_tiba); pos MIF lain hanya diberi peringatan --}}
+        @if (\App\Http\Controllers\Security\GateController::arriveMifReady())
+            @php $mifRoute = \App\Http\Controllers\Security\GateController::mifRoute($c); @endphp
+            <dt>Lokasi</dt>
+            <dd>
+                @if ($mifRoute)
+                    <span class="sg-mif-route">{{ $mifRoute }}</span>
+                    @if (($posMif ?? null) !== null && (int) $posMif !== (int) $c->mif_tiba && !$c->arrived_at && empty($c->arrive_at))
+                        <span class="sg-mif-warn" title="Dijadwalkan EXIM tiba di MIF {{ $c->mif_tiba }}, bukan pos MIF {{ $posMif }}">Bukan pos ini</span>
+                    @endif
+                @else
+                    <span class="sg-muted">Belum dipilih EXIM</span>
+                @endif
+            </dd>
+        @endif
         @if ($c->is_lcl)
             @if ($c->contno_fmt)
                 <dt>No. container</dt><dd class="sg-mono">{{ $c->contno_fmt }}</dd>
             @endif
         @elseif ($c->nopol)
-            <dt>Plat</dt><dd class="sg-mono">{{ $c->nopol }}</dd>
+            <dt>Pelat</dt><dd class="sg-mono">{{ $c->nopol }}</dd>
         @endif
     </dl>
+    {{-- tahap proses (GateController::stages): selesai = hijau + jam, sedang berjalan = disorot --}}
+    <ol class="sg-stages" aria-label="Tahap proses">
+        @foreach (\App\Http\Controllers\Security\GateController::stages($c) as [$stLabel, $stState, $stInfo, $stPct, $stMiss])
+            {{-- persentase isian tahap; daftar yang belum diisi di tooltip --}}
+            <li class="is-{{ $stState }}" @if ($stState === 'current') aria-current="step" @endif
+                title="{{ $stLabel }} · data {{ $stPct }}%{{ $stMiss ? "\nBelum: " . implode(', ', $stMiss) : '' }}">
+                <span class="sg-stages__dot">@if ($stState === 'done')@include('menu.exim-export.security.partials.icon', ['name' => 'check'])@elseif ($stState === 'fail')@include('menu.exim-export.security.partials.icon', ['name' => 'close'])@endif</span>
+                <span class="sg-stages__label">{{ $stLabel }}</span>
+                <span class="sg-stages__pct {{ $stPct >= 100 ? 'is-full' : ($stPct > 0 ? 'is-part' : '') }}">{{ $stPct }}%</span>
+                <span class="sg-stages__info">{{ $stInfo ?? '' }}</span>
+            </li>
+        @endforeach
+    </ol>
+    {{-- progress stuffing: carton masuk container (dicentang security) / total carton, lihat GateController::attachStuffProgress --}}
+    @if (!empty($c->stuff))
+        @php $stuffTotal = max(1, $c->stuff->total); @endphp
+        <div class="sg-card__stuff {{ $c->stuff->total && $c->stuff->done === $c->stuff->total ? 'is-done' : '' }}">
+            <div class="sg-card__stuff-text">
+                <span>Stuffing <b>{{ $c->stuff->pct }}%</b></span>
+                @if ($c->stuff->total)
+                    <span><b>{{ number_format($c->stuff->done, 0, ',', '.') }}</b> / {{ number_format($c->stuff->total, 0, ',', '.') }} carton{{ $c->stuff->scanned ? ' · ' . $c->stuff->scanned . ' siap dicentang' : '' }}</span>
+                @else
+                    <span>0 / 0 carton · belum ada carton dari EXIM</span>
+                @endif
+            </div>
+            <div class="sg-card__stuff-bar" role="progressbar" aria-label="Progress stuffing" aria-valuemin="0" aria-valuemax="{{ $c->stuff->total }}" aria-valuenow="{{ $c->stuff->done }}">
+                <i class="is-ok" style="width: {{ $c->stuff->done / $stuffTotal * 100 }}%"></i><i class="is-scan" style="width: {{ $c->stuff->scanned / $stuffTotal * 100 }}%"></i>
+            </div>
+            {{-- carton per MIF (pos pembuat carton, cadangan po.mif) --}}
+            @if ($c->stuff->total && !empty($c->stuff->mifs))
+                <div class="sg-card__stuff-mifs">
+                    @foreach ($c->stuff->mifs as $mifNo => $m)
+                        <span class="{{ $m->done === $m->total ? 'is-done' : '' }}">{{ $mifNo === '-' ? 'Tanpa MIF' : 'MIF ' . $mifNo }} <b>{{ number_format($m->done, 0, ',', '.') }}</b> / {{ number_format($m->total, 0, ',', '.') }}</span>
+                    @endforeach
+                </div>
+            @endif
+        </div>
+    @endif
     <div class="sg-card__foot">
         <span class="sg-card__eta {{ $c->status === 'late' ? 'is-late' : '' }}">
             @include('menu.exim-export.security.partials.icon', ['name' => $c->arrived_at ? 'check' : 'clock']){{ $etaText }}

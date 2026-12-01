@@ -1,6 +1,6 @@
 @php
     $hasSel = (bool) $selected;
-    // awalan nama file salinan foto di perangkat (saveMediaCopy): no. container / plat
+    // awalan nama file salinan foto di perangkat (saveMediaCopy): no. container / pelat
     $mediaName = $hasSel ? trim(preg_replace('/[^A-Za-z0-9-]+/', '-', ($selected->ident ?? '') ?: 'cont' . $selected->contpk), '-') : 'security';
     $listUrl = route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q]));
 @endphp
@@ -53,7 +53,10 @@
                 @include('menu.exim-export.security.partials.icon', ['name' => 'dock'])<span class="sg-appbar__badge">{{ $dockBadge }}</span>
             </a>
         @endif
-        <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" data-stf-open aria-label="Scan QR container stuffing" title="Scan stuffing">@include('menu.exim-export.security.partials.icon', ['name' => 'qr'])</button>
+        {{-- tes koneksi perangkat ke server: upload lambat karena WiFi atau server (dialog #netTest); disembunyikan sementara --}}
+        <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" id="btnNetTest" hidden aria-label="Tes koneksi ke server" title="Tes koneksi">@include('menu.exim-export.security.partials.icon', ['name' => 'wifi'])</button>
+        {{-- scan QR container stuffing di header: disembunyikan sementara (tombol Scan di daftar tetap ada) --}}
+        <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" data-stf-open hidden aria-label="Scan QR container stuffing" title="Scan stuffing">@include('menu.exim-export.security.partials.icon', ['name' => 'qr'])</button>
         {{-- salinan foto / video yang diunggah ikut diunduh ke folder Download perangkat (saveMediaCopy di bawah) --}}
         <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" id="btnMediaCopy" aria-pressed="true" aria-label="Matikan simpan foto ke perangkat" title="Simpan foto ke perangkat: nyala">
             <span data-copy-icon="on">@include('menu.exim-export.security.partials.icon', ['name' => 'download'])</span>
@@ -103,19 +106,32 @@
                         <input type="hidden" name="filter" value="{{ $filter }}">
                         <label class="sg-search">
                             @include('menu.exim-export.security.partials.icon', ['name' => 'search'])
-                            <input type="search" name="q" value="{{ $q }}" placeholder="Cari no. container / plat / shipment" aria-label="Cari container">
+                            <input type="search" name="q" value="{{ $q }}" placeholder="Cari no. container / pelat / shipment" aria-label="Cari container">
                         </label>
                     </form>
                     <button type="button" class="sg-btn sg-btn--primary" data-stf-open title="Scan QR container dari sistem stuffing">@include('menu.exim-export.security.partials.icon', ['name' => 'qr']) Scan</button>
                 </div>
 
-                <nav class="sg-chips" aria-label="Filter container">
-                    @foreach ($filters as $key => $label)
-                        <a class="sg-chip {{ $filter === $key ? 'is-active' : '' }}" href="{{ route('security.gate.index', array_filter(['filter' => $key, 'q' => $q])) }}">
-                            {{ $label }} <span class="sg-chip__count">({{ $counts[$key] }})</span>
-                        </a>
-                    @endforeach
-                </nav>
+                {{-- filter Waktu (status kedatangan) & Lokasi (cont.mif_tiba, gabungan tampil di MIF 1 & MIF 2; tersimpan di session) --}}
+                <div class="sg-filters" aria-label="Filter container">
+                    @include('menu.exim-export.security.partials.filter-menu', [
+                        'name' => 'waktu', 'icon' => 'clock', 'label' => 'Waktu kedatangan',
+                        'items' => collect($filters)->map(fn($label, $key) => [
+                            'href' => route('security.gate.index', array_filter(['filter' => $key, 'q' => $q])),
+                            'label' => $label, 'count' => $counts[$key], 'active' => $filter === $key,
+                        ])->values()->all(),
+                    ])
+                    @if (!empty($lokFilters))
+                        @include('menu.exim-export.security.partials.filter-menu', [
+                            'name' => 'lokasi', 'icon' => 'pin', 'label' => 'Lokasi', 'isSet' => (string) $lokasi !== '',
+                            'items' => collect($lokFilters)->map(fn($label, $key) => [
+                                'href' => route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q]) + ['lok' => $key]),
+                                'label' => $key === '' ? 'Semua lokasi' : $label, 'count' => $lokCounts[$key] ?? 0,
+                                'active' => (string) $lokasi === (string) $key,
+                            ])->values()->all(),
+                        ])
+                    @endif
+                </div>
                 </div>
 
                 {{-- kartu 1 / 2 / 3 kolom mengikuti lebar panel daftar (security-gate.css .sg-cards) --}}
@@ -181,7 +197,8 @@
             </div>
             <p class="sg-scan__status" data-scan-status role="status"></p>
             {{-- tanpa ID card / QR rusak: cari nama atau NRK; NRK + Enter (juga scanner barcode) langsung dipilih --}}
-            <form class="sg-scan__manual" data-scan-manual novalidate>
+            {{-- cari nama / NRK disembunyikan sementara (hapus hidden untuk memunculkan lagi) --}}
+            <form class="sg-scan__manual" data-scan-manual novalidate hidden>
                 <label class="sg-label" for="scanNrk">Cari nama / NRK</label>
                 <div class="sg-scan__row">
                     <input class="sg-input" id="scanNrk" type="search" autocomplete="off" placeholder="Nama atau NRK, mis. 003940">
@@ -193,6 +210,392 @@
         </div>
     </div>
 @endif
+
+{{-- Tes koneksi: latensi, upload (potongan 1 MB seperti upload foto / video), download, waktu proses server,
+     plus laporan lengkap (detail jaringan, perangkat, server, perbandingan, saran) yang bisa disalin untuk IT --}}
+<div class="sg-scan" id="netTest" role="dialog" aria-modal="true" aria-labelledby="netTestTitle" hidden
+    data-ping="{{ route('security.gate.net.ping') }}" data-upload="{{ route('security.gate.net.upload') }}"
+    data-download="{{ route('security.gate.net.download') }}" data-result="{{ route('security.gate.net.result') }}"
+    data-chunk="{{ \App\Http\Controllers\Security\GateController::chunkSize() }}">
+    <div class="sg-scan__panel sg-net">
+        <div class="sg-scan__head">
+            <h2 class="sg-scan__title" id="netTestTitle">Tes koneksi<small>Perangkat ini ke server Security Gate</small></h2>
+            <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" data-net-close aria-label="Tutup">@include('menu.exim-export.security.partials.icon', ['name' => 'close'])</button>
+        </div>
+        <p class="sg-hint" style="margin:0">Lakukan di tempat biasa mengambil foto / video (mis. pos gerbang). Tes mengirim ±6 MB data uji dan tidak menyimpan apa pun.</p>
+        <div class="sg-net__grid">
+            <div class="sg-net__item"><span>Latensi</span><strong data-net="latency">-</strong></div>
+            <div class="sg-net__item"><span>Upload</span><strong data-net="upload">-</strong></div>
+            <div class="sg-net__item"><span>Download</span><strong data-net="download">-</strong></div>
+            <div class="sg-net__item"><span>Proses server</span><strong data-net="server">-</strong></div>
+        </div>
+        <p class="sg-scan__status" data-net-status role="status"></p>
+        <div class="sg-alert" data-net-verdict hidden>
+            <span data-net-icon></span>
+            <div><strong data-net-title></strong><span data-net-text></span></div>
+        </div>
+        {{-- laporan lengkap, diisi JS setelah tes selesai --}}
+        <div class="sg-net__report" data-net-report hidden></div>
+        <div class="sg-net__actions">
+            <button type="button" class="sg-btn sg-btn--lg" data-net-copy hidden>Salin laporan</button>
+            <button type="button" class="sg-btn sg-btn--primary sg-btn--lg" data-net-start>Mulai tes</button>
+        </div>
+    </div>
+</div>
+<template data-icon-wifi>@include('menu.exim-export.security.partials.icon', ['name' => 'wifi'])</template>
+<template data-icon-warn>@include('menu.exim-export.security.partials.icon', ['name' => 'warn'])</template>
+<script>
+// Tes koneksi (ikon WiFi di header). Per request diukur waktu total di perangkat dan waktu proses server (server_ms,
+// dikirim server); selisihnya = waktu jaringan. Upload memakai potongan sama dengan upload foto / video (CHUNK_SIZE).
+// Setelah selesai tampil laporan lengkap + tombol Salin laporan (teks untuk dikirim ke IT).
+(function () {
+    const dlg = document.getElementById('netTest');
+    const openBtn = document.getElementById('btnNetTest');
+    if (!dlg || !openBtn) return;
+    const $ = sel => dlg.querySelector(sel);
+    const csrf = document.querySelector('meta[name="csrf-token"]').content;
+    const chunk = parseInt(dlg.dataset.chunk, 10) || 1048576;
+    const UPLOAD_CHUNKS = 4, DOWNLOAD_MB = 2, PINGS = 8;
+    let running = false, reportText = '';
+
+
+    const set = (k, v) => { $(`[data-net="${k}"]`).textContent = v; };
+    const status = (t, cls) => { const el = $('[data-net-status]'); el.textContent = t || ''; el.className = 'sg-scan__status' + (cls ? ' is-' + cls : ''); };
+    const median = a => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : 0; };
+    const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+    const mbps = (bytes, ms) => ms > 0 ? (bytes * 8 / 1e6) / (ms / 1000) : 0;
+    const fmt = (n, d = 1) => n === null || n === undefined || isNaN(n) ? '-' : Number(n).toLocaleString('id-ID', { maximumFractionDigits: d, minimumFractionDigits: d });
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const durText = sec => sec === null ? '-' : (sec >= 60 ? Math.floor(sec / 60) + ' menit ' : '') + (sec % 60) + ' detik';
+
+    function randomBlob(size) {
+        const buf = new Uint8Array(size);
+        for (let i = 0; i < size; i += 65536) crypto.getRandomValues(buf.subarray(i, Math.min(size, i + 65536)));
+        return new Blob([buf], { type: 'application/octet-stream' });
+    }
+
+    async function timed(url, opts) {
+        const t0 = performance.now();
+        const res = await fetch(url, Object.assign({ cache: 'no-store', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf } }, opts));
+        if (!res.ok) throw new Error(res.status === 419 ? 'Sesi habis. Muat ulang halaman lalu tes lagi.' : 'Server membalas ' + res.status + '.');
+        const isJson = (res.headers.get('Content-Type') || '').includes('json');
+        const body = isJson ? await res.json() : await res.arrayBuffer();
+        return { ms: performance.now() - t0, body };
+    }
+
+    // info perangkat dari browser. Model & versi Android akurat lewat Client Hints (Chrome), baterai / penyimpanan /
+    // memori kalau browser menyediakan; yang tidak tersedia ditampilkan "tidak tersedia".
+    async function deviceInfo() {
+        const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
+        const ua = navigator.userAgent;
+        const d = {
+            type: c && c.type ? c.type : null,                         // wifi / cellular / ethernet
+            effective: c && c.effectiveType ? c.effectiveType : null,  // 4g / 3g / ...
+            downlink: c && c.downlink ? c.downlink : null,             // perkiraan Mbps dari browser
+            rtt: c && c.rtt ? c.rtt : null,
+            saveData: !!(c && c.saveData),
+            os: (ua.match(/Android\s([\d.]+)/) ? 'Android ' + ua.match(/Android\s([\d.]+)/)[1] : (navigator.platform || '-')),
+            browser: (ua.match(/Chrome\/([\d.]+)/) ? 'Chrome ' + ua.match(/Chrome\/([\d.]+)/)[1] : '-'),
+            model: null,
+            cores: navigator.hardwareConcurrency || null,
+            ramGb: navigator.deviceMemory || null,                     // perkiraan, dibulatkan browser (maks 8)
+            screen: `${screen.width}×${screen.height} @${window.devicePixelRatio || 1}x`,
+            viewport: `${window.innerWidth}×${window.innerHeight}`,
+            lang: navigator.language || '-',
+            tz: (Intl.DateTimeFormat().resolvedOptions().timeZone) || '-',
+            protocol: location.protocol.replace(':', '').toUpperCase(),
+            standalone: window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true,
+            touch: navigator.maxTouchPoints || 0,
+            heapMb: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
+            heapLimitMb: performance.memory ? Math.round(performance.memory.jsHeapSizeLimit / 1048576) : null,
+            battery: null, charging: null, storageUsedMb: null, storageQuotaMb: null,
+            pageLoadMs: null, ua: ua,
+        };
+        try {
+            if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+                const h = await navigator.userAgentData.getHighEntropyValues(['model', 'platformVersion', 'fullVersionList']);
+                if (h.model) d.model = h.model;
+                if (h.platform === 'Android' && h.platformVersion) d.os = 'Android ' + h.platformVersion;
+                const chrome = (h.fullVersionList || []).find(b => /Chrome/.test(b.brand));
+                if (chrome) d.browser = 'Chrome ' + chrome.version;
+            }
+        } catch (e) {}
+        try {
+            if (navigator.getBattery) {
+                const b = await navigator.getBattery();
+                d.battery = Math.round(b.level * 100);
+                d.charging = b.charging;
+            }
+        } catch (e) {}
+        try {
+            if (navigator.storage && navigator.storage.estimate) {
+                const st = await navigator.storage.estimate();
+                d.storageUsedMb = Math.round((st.usage || 0) / 1048576);
+                d.storageQuotaMb = Math.round((st.quota || 0) / 1048576);
+            }
+        } catch (e) {}
+        try {
+            const nav = performance.getEntriesByType('navigation')[0];
+            if (nav) d.pageLoadMs = Math.round(nav.loadEventEnd || nav.domContentLoadedEventEnd || 0) || null;
+        } catch (e) {}
+        return d;
+    }
+
+    function judge(r) {
+        const serverShare = r.upTotal ? r.upServer / r.upTotal : 0;
+        const videoSec = r.upMbps > 0 ? Math.round(20 * 8 / r.upMbps) : null;   // video ±20 MB setelah kompres
+        let type, title, text, tips;
+        if (r.serverAvg >= 800 || serverShare >= 0.5) {
+            type = 'danger'; title = 'Server lambat';
+            text = `Server butuh rata-rata ${fmt(r.serverAvg, 0)} ms untuk memproses tiap potongan (${Math.round(serverShare * 100)}% dari waktu upload). WiFi bukan penyebab utama.`;
+            tips = ['Hubungi IT: cek beban CPU, RAM & swap server (lihat Info server di bawah).', 'Ulangi tes beberapa menit lagi untuk memastikan.'];
+        } else if (r.upMbps < 10 || r.latency > 150 || r.failed > 0) {
+            type = 'warn'; title = 'WiFi lambat';
+            text = `Upload hanya ${fmt(r.upMbps)} Mbps${r.latency > 150 ? `, latensi ${fmt(r.latency, 0)} ms` : ''}${r.failed ? `, ${r.failed} ping gagal` : ''}; server memproses cepat (${fmt(r.serverAvg, 0)} ms/potongan).`;
+            tips = ['Ulangi tes di dekat access point. Kalau jadi cepat, sinyal di lokasi ini lemah.',
+                'Pastikan perangkat tersambung WiFi 5 GHz (bukan 2.4 GHz) dan sinyalnya penuh.',
+                'Bandingkan dengan perangkat lain di lokasi yang sama (lihat Perbandingan).',
+                'Kalau tetap lambat: minta IT pasang access point / repeater di dekat pos.'];
+        } else {
+            type = 'ok'; title = 'Koneksi baik';
+            text = `Upload ${fmt(r.upMbps)} Mbps, server ${fmt(r.serverAvg, 0)} ms/potongan.`;
+            tips = ['Tidak perlu tindakan. Kalau upload masih terasa lambat, tes ulang tepat di lokasi pengambilan foto / video.'];
+        }
+        if (r.jitter > 50) tips.push(`Latensi tidak stabil (jitter ${fmt(r.jitter, 0)} ms): sinyal naik-turun / gangguan WiFi.`);
+        return { type, title, text, tips, videoSec, serverShare };
+    }
+
+    function showVerdict(v) {
+        const box = $('[data-net-verdict]');
+        box.className = 'sg-alert ' + (v.type === 'ok' ? 'sg-alert--ok' : v.type === 'warn' ? 'sg-alert--warn' : 'sg-alert--danger');
+        $('[data-net-icon]').innerHTML = document.querySelector(v.type === 'ok' ? '[data-icon-check]' : '[data-icon-warn]').innerHTML;
+        $('[data-net-title]').textContent = v.title;
+        $('[data-net-text]').textContent = v.text + (v.videoSec !== null ? ` Perkiraan upload video 20 MB: ±${durText(v.videoSec)}.` : '');
+        box.hidden = false;
+    }
+
+    // laporan lengkap: tabel HTML di modal + teks polos untuk tombol Salin laporan
+    function renderReport(r, v, extra) {
+        const dev = r.device, info = r.info || {};
+        const kv = rows => `<dl class="sg-net__kv">${rows.map(([k, val]) => `<dt>${esc(k)}</dt><dd>${val}</dd>`).join('')}</dl>`;
+        const sec = (title, body) => `<section class="sg-net__sec"><h3>${esc(title)}</h3>${body}</section>`;
+        const memUsed = info.mem_total && info.mem_avail !== null ? info.mem_total - info.mem_avail : null;
+        const html = [];
+
+        html.push(sec('Detail jaringan', kv([
+            ['Latensi (min / median / maks)', `${fmt(r.pingMin, 0)} / ${fmt(r.latency, 0)} / ${fmt(r.pingMax, 0)} ms`],
+            ['Jitter (naik-turun latensi)', `${fmt(r.jitter, 0)} ms ${r.jitter > 50 ? '<b class="sg-net__bad">tidak stabil</b>' : ''}`],
+            ['Ping gagal', `${r.failed} dari ${PINGS}`],
+            ['Upload rata-rata', `${fmt(r.upMbps)} Mbps (tercepat ${fmt(r.upBest)} · terlambat ${fmt(r.upWorst)} Mbps)`],
+            ['Download', `${fmt(r.downMbps)} Mbps (${DOWNLOAD_MB} MB dalam ${fmt(r.downMs / 1000, 2)} detik)`],
+            ['Porsi waktu server di upload', `${Math.round(v.serverShare * 100)}%`],
+            ['Perkiraan upload video 20 MB', `±${durText(v.videoSec)}`],
+        ]) + `<table class="sg-net__table"><thead><tr><th>Potongan</th><th>Total</th><th>Jaringan</th><th>Server</th><th>Kecepatan</th></tr></thead><tbody>${
+            r.chunks.map((c, i) => `<tr><td>${i + 1} (${fmt(chunk / 1048576, 0)} MB)</td><td>${fmt(c.ms, 0)} ms</td><td>${fmt(c.ms - c.server, 0)} ms</td><td>${fmt(c.server, 0)} ms</td><td>${fmt(c.mbps)} Mbps</td></tr>`).join('')
+        }</tbody></table>`));
+
+        const na = 'tidak tersedia';
+        const upTxt = sec2 => { if (!sec2) return '-'; const dd = Math.floor(sec2 / 86400), hh = Math.floor(sec2 % 86400 / 3600), mm = Math.floor(sec2 % 3600 / 60); return (dd ? dd + ' hari ' : '') + hh + ' jam ' + mm + ' menit'; };
+        const skew = info.server_epoch ? Math.round((r.clientEpoch - info.server_epoch) / 1000) : null;
+        html.push(sec('Info perangkat', kv([
+            ['Model', esc(dev.model || na)],
+            ['Sistem operasi', esc(dev.os)],
+            ['Browser', esc(dev.browser) + (dev.standalone ? ' · <b>aplikasi terpasang</b>' : ' · tab browser')],
+            ['IP perangkat (dilihat server)', esc(info.client_ip || '-')],
+            ['Login', esc(info.login || '-')],
+            ['CPU', dev.cores ? dev.cores + ' core' : na],
+            ['RAM (perkiraan browser)', dev.ramGb ? `±${dev.ramGb} GB${dev.ramGb <= 2 ? ' <b class="sg-net__bad">rendah</b>' : ''}` : na],
+            ['Memori halaman (JS)', dev.heapMb !== null ? `${dev.heapMb} MB dari batas ${dev.heapLimitMb} MB` : na],
+            ['Baterai', dev.battery !== null ? `${dev.battery}%${dev.charging ? ' · sedang mengisi' : ''}${dev.battery <= 15 && !dev.charging ? ' <b class="sg-net__bad">hampir habis</b> (mode hemat daya bisa memperlambat)' : ''}` : na],
+            ['Penyimpanan browser', dev.storageQuotaMb ? `${dev.storageUsedMb} MB terpakai dari kuota ${fmt(dev.storageQuotaMb / 1024)} GB` : na],
+            ['Jenis koneksi (browser)', esc(dev.type || 'tidak terbaca') + (dev.effective ? ' · kualitas setara ' + esc(dev.effective) : '')],
+            ['Perkiraan kecepatan (browser)', dev.downlink ? `${fmt(dev.downlink)} Mbps · RTT ${fmt(dev.rtt, 0)} ms` : na],
+            ['Hemat data', dev.saveData ? '<b class="sg-net__bad">aktif</b> (bisa memperlambat)' : 'tidak aktif'],
+            ['Layar · area tampil', esc(dev.screen + ' · ' + dev.viewport) + (dev.touch ? ' · layar sentuh' : '')],
+            ['Bahasa · zona waktu', esc(dev.lang + ' · ' + dev.tz)],
+            ['Jam perangkat vs server', skew === null ? '-' : (Math.abs(skew) <= 60 ? 'sesuai' : `selisih ${Math.abs(skew)} detik ${skew > 0 ? 'lebih cepat' : 'lebih lambat'} <b class="sg-net__bad">perlu diatur</b>`)],
+            ['Koneksi halaman', esc(dev.protocol) + (dev.protocol === 'HTTP' ? ' (kamera scan & salin otomatis butuh HTTPS)' : '')],
+            ['Waktu muat halaman', dev.pageLoadMs ? fmt(dev.pageLoadMs / 1000, 1) + ' detik' : na],
+            ['Waktu tes', esc(r.at)],
+        ]) + `<p class="sg-net__sub" style="overflow-wrap:anywhere">${esc(dev.ua)}</p>`));
+
+        html.push(sec('Info server', kv([
+            ['Server', esc((info.server_host || '-') + (info.server_ip ? ' (' + info.server_ip + ')' : ''))],
+            ['Sistem operasi', esc(info.os || '-')],
+            ['Menyala sejak', esc(upTxt(info.uptime_sec))],
+            ['CPU', esc((info.cpu_model || '-') + (info.cpu ? ` · ${info.cpu} core` : ''))],
+            ['Beban CPU (1 / 5 / 15 mnt)', info.load ? `${info.load.join(' / ')}${info.cpu && info.load[0] > info.cpu ? ' <b class="sg-net__bad">tinggi</b>' : ''}` : '-'],
+            ['RAM terpakai', memUsed !== null ? `${fmt(memUsed / 1024)} dari ${fmt(info.mem_total / 1024)} GB (sisa ${fmt(info.mem_avail / 1024)} GB)${info.mem_avail < info.mem_total * 0.1 ? ' <b class="sg-net__bad">hampir penuh</b>' : ''}` : '-'],
+            ['Swap terpakai', info.swap_total ? `${fmt(info.swap_used / 1024)} dari ${fmt(info.swap_total / 1024)} GB${info.swap_used > info.swap_total * 0.5 ? ' <b class="sg-net__bad">tinggi</b>' : ''}` : '-'],
+            ['Disk (folder aplikasi)', info.disk_total ? `sisa ${info.disk_free} dari ${info.disk_total} GB${info.disk_free < info.disk_total * 0.1 ? ' <b class="sg-net__bad">hampir penuh</b>' : ''}` : '-'],
+            ['Web server', esc((info.web_server || '-') + (info.apache_procs ? ` · ${info.apache_procs} proses Apache` : ''))],
+            ['Proses server per potongan', `${fmt(r.serverAvg, 0)} ms (maks ${fmt(r.serverMax, 0)} ms)`],
+            ['Database EXIM · andon', `${info.db_exim_ms !== null && info.db_exim_ms !== undefined ? fmt(info.db_exim_ms, 1) + ' ms' : 'gagal'} · ${info.db_andon_ms !== null && info.db_andon_ms !== undefined ? fmt(info.db_andon_ms, 1) + ' ms' : 'gagal'}${(info.db_exim_ms > 100 || info.db_andon_ms > 100) ? ' <b class="sg-net__bad">lambat</b>' : ''}`],
+            ['PHP', esc(`${info.php || '-'} (${info.sapi || '-'}) · OPcache ${info.opcache || '-'}`)],
+            ['Batas PHP', esc(`memori ${info.memory_limit || '-'} · waktu ${info.max_exec || '-'} detik`)],
+            ['Batas upload', esc(`${info.upload_max || '-'} per file · ${info.post_max || '-'} per request · potongan aplikasi ${info.chunk_mb || '-'} MB`)],
+            ['Laravel · mode', esc(`${info.laravel || '-'} · ${info.app_env || '-'}`)],
+            ['Jam server', esc((info.server_time || '-') + (info.timezone ? ' (' + info.timezone + ')' : ''))],
+        ])));
+
+        const hist = (extra && extra.history) || [], others = (extra && extra.others) || [];
+        html.push(sec('Perbandingan', (hist.length
+            ? `<p class="sg-net__sub">Tes sebelumnya di perangkat ini</p><table class="sg-net__table"><thead><tr><th>Waktu</th><th>Upload</th><th>Latensi</th><th>Hasil</th></tr></thead><tbody>${
+                hist.map(h => `<tr><td>${esc(String(h.at).slice(5, 16))}</td><td>${fmt(h.upload_mbps)} Mbps</td><td>${fmt(h.latency_ms, 0)} ms</td><td>${esc(h.verdict || '-')}</td></tr>`).join('')}</tbody></table>`
+            : '<p class="sg-net__sub">Belum ada tes sebelumnya di perangkat ini.</p>')
+            + (others.length
+                ? `<p class="sg-net__sub">Perangkat lain hari ini (median)</p><table class="sg-net__table"><thead><tr><th>IP</th><th>Perangkat</th><th>Tes</th><th>Upload</th><th>Latensi</th><th>Terakhir</th></tr></thead><tbody>${
+                    others.map(o => `<tr><td>${esc(o.ip)}</td><td>${esc(o.device || '-')}</td><td>${o.tests}</td><td>${fmt(o.upload_mbps)} Mbps</td><td>${fmt(o.latency_ms, 0)} ms</td><td>${esc(o.last)}</td></tr>`).join('')}</tbody></table>`
+                : '<p class="sg-net__sub">Belum ada tes dari perangkat lain hari ini.</p>')));
+
+        html.push(sec('Saran', `<ul class="sg-net__tips">${v.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`));
+
+        const el = $('[data-net-report]');
+        el.innerHTML = html.join('');
+        el.hidden = false;
+
+        // teks polos untuk dikirim ke IT
+        const lines = [
+            'LAPORAN TES KONEKSI SECURITY GATE', `Waktu: ${r.at} · Login: ${info.login || '-'} · IP: ${info.client_ip || '-'}`,
+            `Kesimpulan: ${v.title}. ${v.text}`, '',
+            `Latensi: ${fmt(r.pingMin, 0)}/${fmt(r.latency, 0)}/${fmt(r.pingMax, 0)} ms (min/median/maks) · jitter ${fmt(r.jitter, 0)} ms · ping gagal ${r.failed}/${PINGS}`,
+            `Upload: ${fmt(r.upMbps)} Mbps (${fmt(r.upWorst)}–${fmt(r.upBest)}) · Download: ${fmt(r.downMbps)} Mbps`,
+            `Proses server: ${fmt(r.serverAvg, 0)} ms/potongan (maks ${fmt(r.serverMax, 0)}) · porsi server ${Math.round(v.serverShare * 100)}%`,
+            `Perkiraan video 20 MB: ±${durText(v.videoSec)}`, '',
+            `Perangkat: ${dev.model || '-'} · ${dev.os} · ${dev.browser} · ${dev.cores || '-'} core · RAM ±${dev.ramGb || '-'} GB · baterai ${dev.battery !== null ? dev.battery + '%' : '-'} · koneksi ${dev.type || '-'}${dev.effective ? '/' + dev.effective : ''}`,
+            `Server: ${info.server_host || '-'} · beban ${info.load ? info.load.join('/') : '-'} (${info.cpu || '-'} core) · RAM sisa ${info.mem_avail ? fmt(info.mem_avail / 1024) + ' GB' : '-'} · swap ${info.swap_used ? fmt(info.swap_used / 1024) + ' GB' : '-'} · disk sisa ${info.disk_free || '-'} GB · DB ${info.db_exim_ms ?? '-'}/${info.db_andon_ms ?? '-'} ms · PHP ${info.php || '-'}`,
+            others.length ? 'Perangkat lain hari ini: ' + others.map(o => `${o.ip} ${fmt(o.upload_mbps)} Mbps`).join(', ') : '',
+            '', 'Saran:', ...v.tips.map(t => '- ' + t),
+        ];
+        reportText = lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
+        $('[data-net-copy]').hidden = false;
+    }
+
+    async function run() {
+        if (running) return;
+        running = true;
+        const btn = $('[data-net-start]');
+        btn.disabled = true;
+        $('[data-net-verdict]').hidden = true;
+        $('[data-net-report]').hidden = true;
+        $('[data-net-copy]').hidden = true;
+        ['latency', 'upload', 'download', 'server'].forEach(k => set(k, '…'));
+        const r = { at: new Date().toLocaleString('id-ID'), device: await deviceInfo(), info: null, failed: 0, chunks: [] };
+        try {
+            // 1. latensi (ping pertama sekalian info perangkat & server); waktu jaringan = total - proses server
+            const pings = [];
+            for (let i = 0; i < PINGS; i++) {
+                status(`Mengukur latensi (${i + 1}/${PINGS})…`);
+                try {
+                    const p = await timed(dlg.dataset.ping + (i === 0 ? '?info=1' : ''));
+                    if (i === 0) { r.info = p.body.info || null; r.clientEpoch = Date.now() - p.ms / 2; }
+                    pings.push(Math.max(0, p.ms - (p.body.server_ms || 0)));
+                } catch (e) {
+                    if (e.message && e.message.startsWith('Sesi habis')) throw e;
+                    r.failed++;
+                }
+            }
+            if (!pings.length) throw new Error('Server tidak bisa dihubungi (semua ping gagal). Periksa WiFi.');
+            r.latency = median(pings);
+            r.pingMin = Math.min(...pings);
+            r.pingMax = Math.max(...pings);
+            r.jitter = pings.length > 1 ? mean(pings.slice(1).map((x, i) => Math.abs(x - pings[i]))) : 0;
+            set('latency', fmt(r.latency, 0) + ' ms');
+
+            // 2. upload: potongan berurutan, sama seperti upload foto / video
+            const blob = randomBlob(chunk);
+            r.upTotal = 0; r.upServer = 0;
+            let upBytes = 0;
+            for (let i = 0; i < UPLOAD_CHUNKS; i++) {
+                status(`Upload potongan ${i + 1}/${UPLOAD_CHUNKS} (${fmt(chunk / 1048576, 0)} MB)…`);
+                const fd = new FormData();
+                fd.append('chunk', blob, 'chunk');
+                const u = await timed(dlg.dataset.upload, { method: 'POST', body: fd });
+                const server = u.body.server_ms || 0;
+                r.chunks.push({ ms: u.ms, server, mbps: mbps(chunk, u.ms) });
+                r.upTotal += u.ms; r.upServer += server; upBytes += chunk;
+                set('upload', fmt(mbps(upBytes, r.upTotal)) + ' Mbps');
+            }
+            r.upMbps = mbps(upBytes, r.upTotal);
+            r.upBest = Math.max(...r.chunks.map(c => c.mbps));
+            r.upWorst = Math.min(...r.chunks.map(c => c.mbps));
+            r.serverAvg = r.upServer / UPLOAD_CHUNKS;
+            r.serverMax = Math.max(...r.chunks.map(c => c.server));
+            set('server', fmt(r.serverAvg, 0) + ' ms');
+
+            // 3. download
+            status(`Download ${DOWNLOAD_MB} MB…`);
+            const d = await timed(dlg.dataset.download + '?mb=' + DOWNLOAD_MB + '&t=' + Date.now());
+            r.downMs = d.ms;
+            r.downMbps = mbps(d.body.byteLength, d.ms);
+            set('download', fmt(r.downMbps) + ' Mbps');
+
+            const v = judge(r);
+            showVerdict(v);
+            status('Menyusun laporan…');
+            // hasil dicatat di server (log + riwayat), balasannya = perbandingan dengan tes lain
+            let extra = null;
+            try {
+                const fd = new FormData();
+                [['latency_ms', r.latency], ['upload_mbps', r.upMbps], ['download_mbps', r.downMbps], ['server_ms', r.serverAvg], ['jitter_ms', r.jitter]]
+                    .forEach(([k, val]) => fd.append(k, Math.round(val * 10) / 10));
+                fd.append('verdict', v.title);
+                fd.append('conn', [r.device.type, r.device.effective].filter(Boolean).join('/'));
+                fd.append('device', [r.device.model, r.device.os].filter(Boolean).join(' · '));
+                const res = await fetch(dlg.dataset.result, { method: 'POST', headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' }, body: fd });
+                extra = res.ok ? await res.json() : null;
+            } catch (e) {}
+            renderReport(r, v, extra);
+            status('Selesai.');
+        } catch (err) {
+            status(err && err.message ? err.message : 'Tes gagal. Periksa koneksi lalu coba lagi.', 'error');
+        } finally {
+            running = false;
+            btn.disabled = false;
+            btn.textContent = 'Tes ulang';
+        }
+    }
+
+    async function copyReport() {
+        const b = $('[data-net-copy]');
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(reportText);
+            } else {   // HTTP biasa (clipboard API butuh HTTPS)
+                const ta = document.createElement('textarea');
+                ta.value = reportText;
+                ta.style.position = 'fixed'; ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                ta.remove();
+            }
+            b.textContent = 'Tersalin ✓';
+        } catch (e) {
+            b.textContent = 'Gagal menyalin';
+        }
+        setTimeout(() => { b.textContent = 'Salin laporan'; }, 2000);
+    }
+
+    function open() {
+        dlg.hidden = false;
+        document.body.classList.add('sg-noscroll');
+        $('[data-net-start]').focus();
+    }
+    function close() {
+        if (running) return;
+        dlg.hidden = true;
+        document.body.classList.remove('sg-noscroll');
+        openBtn.focus();
+    }
+    openBtn.addEventListener('click', open);
+    $('[data-net-close]').addEventListener('click', close);
+    $('[data-net-start]').addEventListener('click', run);
+    $('[data-net-copy]').addEventListener('click', copyReport);
+    dlg.addEventListener('click', e => { if (e.target === dlg) close(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !dlg.hidden) close(); });
+})();
+</script>
 
 {{-- dialog konfirmasi / pemberitahuan pengganti confirm() & alert() browser; dipakai lewat sgConfirm() / sgAlert() --}}
 {{-- pilih sumber foto / video: ambil langsung (kamera) atau upload file dari galeri; lihat mediaPick di script --}}
@@ -314,23 +717,8 @@
             { rootMargin: `-${appbarH}px 0px 0px 0px` }).observe(sentinel);
     }
 
-    // ---------- chip filter: posisi geser deretan chip dipertahankan setelah pindah filter
-    // (chip berupa link -> halaman dimuat ulang dan deretan chip balik ke awal)
-    const chips = document.querySelector('.sg-chips');
-    if (chips) {
-        try {
-            const saved = sessionStorage.getItem('sg-chips-scroll');
-            if (saved !== null) chips.scrollLeft = Number(saved) || 0;
-            sessionStorage.removeItem('sg-chips-scroll');
-        } catch (e) {}
-        chips.addEventListener('click', (e) => {
-            if (!e.target.closest('.sg-chip')) return;
-            try { sessionStorage.setItem('sg-chips-scroll', String(chips.scrollLeft)); } catch (e) {}
-        });
-    }
-
     // ---------- pencarian langsung saat mengetik (sebelumnya hanya jalan saat Enter, dan tombol x
-    // tidak memuat ulang daftar). Daftar kartu + chip (jumlah & link yang membawa q) diganti tanpa
+    // tidak memuat ulang daftar). Daftar kartu + filter (jumlah & link yang membawa q) diganti tanpa
     // reload halaman supaya fokus & keyboard di HP tidak hilang.
     const searchForm = document.querySelector('form[role="search"]');
     const searchInput = searchForm && searchForm.querySelector('input[name="q"]');
@@ -347,7 +735,7 @@
                 if (!res.ok || res.redirected) { location.href = url; return; }
                 const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
                 if (seq !== searchSeq) return;
-                ['.sg-cards', '.sg-chips'].forEach(sel => {
+                ['.sg-cards', '.sg-filters'].forEach(sel => {
                     const cur = document.querySelector(sel), next = doc.querySelector(sel);
                     if (cur && next) cur.innerHTML = next.innerHTML;
                 });
@@ -366,6 +754,51 @@
             runSearch();
         });
     }
+
+    // ---------- filter menu (Waktu / Lokasi): buka-tutup, klik di luar / Esc menutup, panah atas-bawah pindah pilihan.
+    // Pilihan berupa link biasa; delegasi di document karena isi .sg-filters diganti saat pencarian langsung.
+    const closeMenus = except => document.querySelectorAll('[data-fmenu].is-open').forEach(m => {
+        if (m === except) return;
+        m.classList.remove('is-open');
+        m.querySelector('.sg-fmenu__btn').setAttribute('aria-expanded', 'false');
+        m.querySelector('.sg-fmenu__panel').hidden = true;
+    });
+    document.addEventListener('click', e => {
+        const btn = e.target.closest('.sg-fmenu__btn');
+        if (!btn) {
+            if (!e.target.closest('.sg-fmenu__panel')) closeMenus();
+            return;
+        }
+        const menu = btn.closest('[data-fmenu]');
+        const open = !menu.classList.contains('is-open');
+        closeMenus(menu);
+        menu.classList.toggle('is-open', open);
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        menu.querySelector('.sg-fmenu__panel').hidden = !open;
+        if (open) (menu.querySelector('.sg-fmenu__item.is-active') || menu.querySelector('.sg-fmenu__item')).focus({ preventScroll: true });
+    });
+    document.addEventListener('keydown', e => {
+        const menu = e.target.closest && e.target.closest('[data-fmenu].is-open');
+        if (!menu) return;
+        if (e.key === 'Escape') {
+            closeMenus();
+            menu.querySelector('.sg-fmenu__btn').focus();
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const items = Array.from(menu.querySelectorAll('.sg-fmenu__item'));
+            const i = items.indexOf(document.activeElement);
+            items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+        }
+    });
+    // memilih: menu langsung ditutup & tombol menandai sedang memuat
+    document.addEventListener('click', e => {
+        const item = e.target.closest('.sg-fmenu__item');
+        if (!item) return;
+        const menu = item.closest('[data-fmenu]');
+        menu.querySelector('.sg-fmenu__text strong').textContent = item.querySelector('.sg-fmenu__label').textContent;
+        menu.classList.add('is-loading');
+        closeMenus();
+    });
 
     // ---------- layar penuh (tombol di header); webkit untuk Safari iPad ----------
     const fsBtn = document.getElementById('btnFullscreen');
@@ -574,7 +1007,7 @@
             dlg.dataset.type = type;
             icon.innerHTML = document.querySelector(`template[data-dialog-icon="${type}"]`).innerHTML;
             title.textContent = job.title || titles[type];
-            // html: pesan sudah di-escape pemanggil (mis. ceklis carton dengan <b>)
+            // html: pesan sudah di-escape pemanggil (mis. centang carton dengan <b>)
             if (job.html) msg.innerHTML = job.message || ''; else msg.textContent = job.message || '';
             msg.hidden = !job.message;
             okBtn.textContent = job.okText;
@@ -609,7 +1042,7 @@
     })();
     const sgConfirm = (message, opts) => sgDialog(Object.assign({ type: 'question', okText: 'Ya', cancelText: 'Batal' }, opts, { message }));
     const sgAlert = (message, opts) => sgDialog(Object.assign({ type: 'error' }, opts, { message }));
-    // dipakai juga script partial (ceklis carton)
+    // dipakai juga script partial (centang carton)
     window.sgConfirm = sgConfirm;
     window.sgAlert = sgAlert;
 
@@ -757,6 +1190,7 @@
         if (!res.ok) {
             const err = new Error(json.message || 'Gagal terhubung ke server. Coba lagi.');
             err.errors = json.errors;
+            err.status = res.status;
             throw err;
         }
         return json;
@@ -777,9 +1211,9 @@
         const ident = doorCard.dataset.ident;
         doorCard.addEventListener('click', async e => {
             const act = e.target.closest('[data-door-activate]');
-            const move = e.target.closest('[data-door-move]');
             const cancel = e.target.closest('[data-door-cancel]');
-            const btn = act || move || cancel;
+            const receive = e.target.closest('[data-door-receive]');
+            const btn = act || cancel || receive;
             if (!btn || btn.disabled) return;
             const fd = new FormData();
             let url, question, title;
@@ -789,13 +1223,10 @@
                 fd.append('pintu', act.dataset.pintu);
                 title = 'Aktifkan pintu?';
                 question = `${ident} masuk ke MIF ${act.dataset.mif} pintu ${act.dataset.pintu} mulai sekarang.`;
-            } else if (move) {
-                url = doorCard.dataset.moveUrl;
-                const note = doorCard.querySelector('[data-door-note]').value.trim();
-                fd.append('tujuan_mif', move.dataset.tujuan);
-                fd.append('catatan', note);
-                title = `Pindah ke MIF ${move.dataset.tujuan}?`;
-                question = `Jam pindah ${ident} dicatat sekarang.` + (note ? ` Catatan: ${note}` : '');
+            } else if (receive) {
+                url = doorCard.dataset.receiveUrl;
+                title = `Terima kedatangan di MIF ${receive.dataset.mif}?`;
+                question = `${ident} tercatat sudah sampai di MIF ${receive.dataset.mif}. Setelah itu pintu bisa diaktifkan dan proses lain bisa dilanjutkan.`;
             } else {
                 url = doorCard.dataset.cancelUrl;
                 title = 'Kosongkan pintu?';
@@ -811,6 +1242,113 @@
                 sgAlert(err.message);
             }
         });
+
+        // ---- dialog pindah MIF: alasan + foto dokumentasi (1-3, wajib) ----
+        const moveDlg = doorCard.querySelector('[data-move-dlg]');
+        if (moveDlg) {
+            const q = sel => moveDlg.querySelector(sel);
+            const note = q('#moveNote'), pics = q('[data-move-pics]'), addBtn = q('[data-move-add]'), fileIn = addBtn.querySelector('input');
+            const saveBtn = q('[data-move-save]');
+            const MAX = 3;
+            let tujuan = null, opener = null, photos = [];   // photos: [{blob, url}]
+            const fieldErr = (key, msg) => {
+                const f = q(`[data-move-field="${key}"]`);
+                const h = key === 'foto' ? q('[data-move-err]') : f.querySelector('.sg-hint');
+                f.classList.toggle('is-error', !!msg);
+                h.hidden = !msg;
+                h.textContent = msg || '';
+            };
+            const reason = () => (q('input[name="move_alasan"]:checked') || {}).value || '';
+            const syncNoteReq = () => { q('[data-move-note-req]').hidden = reason() !== 'Lainnya'; };
+            function renderPics() {
+                pics.innerHTML = photos.map((p, i) => `<span class="sg-move__pic"><img src="${p.url}" alt="Foto dokumentasi ${i + 1}">
+                    <button type="button" class="sg-thumb__del" data-move-del="${i}" aria-label="Hapus foto ${i + 1}">${document.querySelector('[data-icon-trash]').innerHTML}</button></span>`).join('');
+                addBtn.hidden = photos.length >= MAX;
+            }
+            function openMove(btn) {
+                tujuan = btn.dataset.tujuan;
+                opener = btn;
+                // mode kembalikan: kedatangan tidak diterima, container dikirim balik ke MIF asal
+                const back = btn.dataset.return === '1';
+                q('[data-move-title]').textContent = back ? `Kembalikan ke MIF ${tujuan}` : 'Pindah factory';
+                saveBtn.lastChild.textContent = back ? ' Kembalikan' : ' Pindahkan';
+                q('[data-move-to]').textContent = `MIF ${tujuan}`;
+                // SP gabungan (data-move-preset): alasan "Lanjut muat (SP gabungan)" langsung terpilih, kecuali mode kembalikan
+                const preset = back ? '' : (moveDlg.dataset.movePreset || '');
+                moveDlg.querySelectorAll('input[name="move_alasan"]').forEach(r => {
+                    r.checked = preset !== '' && r.value === preset;
+                    r.closest('.sg-chip').classList.toggle('is-active', r.checked);
+                });
+                note.value = '';
+                photos.forEach(p => URL.revokeObjectURL(p.url));
+                photos = [];
+                renderPics();
+                ['alasan', 'catatan', 'foto'].forEach(k => fieldErr(k, null));
+                syncNoteReq();
+                moveDlg.hidden = false;
+                document.body.classList.add('sg-noscroll');
+                q('[data-move-close]').focus();
+            }
+            function closeMove() {
+                if (saveBtn.classList.contains('is-loading')) return;
+                moveDlg.hidden = true;
+                document.body.classList.remove('sg-noscroll');
+                if (opener) opener.focus();
+            }
+            doorCard.addEventListener('click', e => {
+                const b = e.target.closest('[data-door-move-open]');
+                if (b) openMove(b);
+            });
+            moveDlg.querySelectorAll('[data-move-close]').forEach(b => b.addEventListener('click', closeMove));
+            moveDlg.addEventListener('click', e => {
+                if (e.target === moveDlg) return closeMove();
+                const del = e.target.closest('[data-move-del]');
+                if (del) {
+                    URL.revokeObjectURL(photos[+del.dataset.moveDel].url);
+                    photos.splice(+del.dataset.moveDel, 1);
+                    renderPics();
+                }
+            });
+            document.addEventListener('keydown', e => { if (e.key === 'Escape' && !moveDlg.hidden) closeMove(); });
+            moveDlg.addEventListener('change', e => {
+                if (e.target.name === 'move_alasan') {
+                    moveDlg.querySelectorAll('input[name="move_alasan"]').forEach(r => r.closest('.sg-chip').classList.toggle('is-active', r.checked));
+                    fieldErr('alasan', null);
+                    syncNoteReq();
+                }
+            });
+            note.addEventListener('input', () => fieldErr('catatan', null));
+            fileIn.addEventListener('change', async () => {
+                const file = fileIn.files[0];
+                fileIn.value = '';
+                if (!file || photos.length >= MAX) return;
+                const blob = await compressImage(file);
+                photos.push({ blob, url: URL.createObjectURL(blob) });
+                fieldErr('foto', null);
+                renderPics();
+            });
+            saveBtn.addEventListener('click', async () => {
+                let bad = false;
+                if (!reason()) { fieldErr('alasan', 'Pilih alasan pindah.'); bad = true; }
+                if (reason() === 'Lainnya' && !note.value.trim()) { fieldErr('catatan', 'Alasan Lainnya: isi catatan.'); bad = true; }
+                if (!photos.length) { fieldErr('foto', 'Ambil minimal 1 foto dokumentasi.'); bad = true; }
+                if (bad) return;
+                const fd = new FormData();
+                fd.append('tujuan_mif', tujuan);
+                fd.append('alasan', reason());
+                fd.append('catatan', note.value.trim());
+                photos.forEach((p, i) => fd.append('foto[]', p.blob, `pindah_${i + 1}.jpg`));
+                setLoading(saveBtn, true);
+                try {
+                    await post(doorCard.dataset.moveUrl, fd);
+                    location.reload();
+                } catch (err) {
+                    setLoading(saveBtn, false);
+                    if (err.errors) Object.entries(err.errors).forEach(([k, m]) => fieldErr(k.startsWith('foto') ? 'foto' : (k === 'alasan' || k === 'catatan' ? k : 'foto'), m[0]));
+                    else sgAlert(err.message);
+                }
+            });
+        }
     }
 
     // tab form gate in (diisi di bagian tab di bawah); dipakai errorBox supaya error di tab lain terlihat
@@ -975,7 +1513,21 @@
     }
 
     // ---------- kompres foto di perangkat (maks 1280px, JPEG 75%) ----------
-    function compressImage(file) {
+    // decode di luar thread utama (createImageBitmap) supaya layar tidak tersendat; cadangan: <img>
+    async function compressImage(file) {
+        if (window.createImageBitmap) {
+            try {
+                const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+                const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.round(bmp.width * scale);
+                canvas.height = Math.round(bmp.height * scale);
+                canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+                bmp.close();
+                const b = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.75));
+                return b && b.size < file.size ? b : file;
+            } catch (e) { /* format tidak didukung: pakai <img> */ }
+        }
         return new Promise(resolve => {
             const img = new Image();
             const url = URL.createObjectURL(file);
@@ -1118,8 +1670,18 @@
             fd.append('upload_id', id);
             fd.append('index', i);
             fd.append('total', total);
+            fd.append('offset', i * chunkSize);
             fd.append('chunk', blob.slice(i * chunkSize, (i + 1) * chunkSize), 'chunk');
-            last = await post(url, fd);
+            // koneksi putus / server sibuk: potongan dicoba ulang (maks 4x, jeda 1-2-4 dtk); ditolak server (4xx) langsung gagal
+            for (let attempt = 0; ; attempt++) {
+                try {
+                    last = await post(url, fd);
+                    break;
+                } catch (err) {
+                    if (attempt >= 3 || (err.status >= 400 && err.status < 500)) throw err;
+                    await new Promise(r => setTimeout(r, 1000 * 2 ** attempt));
+                }
+            }
             onProgress((i + 1) / total);
         }
         saveMediaCopy(kind, blob, extra);
@@ -1174,7 +1736,7 @@
                 exitBox.hidden = !out.out_exit_at;
                 exitBox.querySelector('[data-out-exit-time]').textContent = out.out_exit_at || '';
             }
-            // jam tutup container = waktu foto seal terpasang terakhir (ditampilkan di bagian Selesai stuffing)
+            // jam tutup container = waktu foto seal terpasang terakhir (card Jam tutup container, di atas Tanda tangan)
             const closeAt = document.querySelector('[data-close-at]');
             if (closeAt) {
                 closeAt.textContent = out.out_close_at || 'Belum ada foto seal terpasang';
@@ -1268,14 +1830,10 @@
                 li.querySelector('a').setAttribute('aria-selected', on ? 'true' : 'false');
             });
             main.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== name; });
-            // tombol bar bawah sesuai tab (Simpan data muat / Simpan data seal / Catat keluar); tab lain: kembali ke daftar
-            const actions = Array.from(document.querySelectorAll('[data-tab-action]'));
-            actions.forEach(b => { b.hidden = !b.dataset.tabAction.split(' ').includes(name); });
-            const fallback = document.querySelector('[data-tab-fallback]');
-            if (fallback) fallback.hidden = actions.some(b => !b.hidden);
             if (scroll) doneStepper.scrollIntoView({ block: 'start' });
         }
-        // tombol sebelumnya / berikutnya di bawah elemen terakhir tiap tab
+        // tombol sebelumnya / berikutnya di bawah elemen terakhir tiap tab; tombol simpan tab (Simpan draft Muat / Seal,
+        // Catat keluar di Gate out) di kanan, sebelum tombol berikutnya -- sama dengan form pemeriksaan
         const names = tabs.map(li => li.dataset.tab).filter(n => parts(n).length);
         const label = n => doneStepper.querySelector(`[data-tab="${n}"] a`).textContent.replace(/^\d+\.\s*/, '');
         names.forEach((n, i) => {
@@ -1283,7 +1841,11 @@
             nav.className = 'sg-panel__nav';
             const prev = names[i - 1], next = names[i + 1];
             nav.innerHTML = (prev ? `<button type="button" class="sg-btn" data-go="${prev}">‹ ${label(prev)}</button>` : '<span></span>')
-                + (next ? `<button type="button" class="sg-btn sg-btn--primary" data-go="${next}">${label(next)} ›</button>` : '');
+                + '<div class="sg-panel__go">'
+                + (next ? `<button type="button" class="sg-btn sg-btn--primary" data-go="${next}">${label(next)} ›</button>` : '')
+                + '</div>';
+            const go = nav.querySelector('.sg-panel__go');
+            document.querySelectorAll(`[data-tab-action="${n}"]`).forEach(b => go.insertBefore(b, go.firstChild));
             const last = parts(n).pop();
             if (last.classList.contains('sg-panel')) last.appendChild(nav); else last.after(nav);
             nav.dataset.panel = n;
@@ -1306,7 +1868,29 @@
             li.classList.toggle('has-error', parts(li.dataset.tab).some(p => p.querySelector('.is-error')));
         });
         showTab(names.includes(main.dataset.startTab) ? main.dataset.startTab : names[0], false);
+        // dalam perjalanan pindah MIF / container di MIF lain: isian muat / seal / gate out & tombol simpan terkunci
+        if (main.dataset.locked === '1') {
+            document.querySelectorAll('#outForm input, #outForm select, #outForm textarea, #outForm button, [data-tab-action]')
+                .forEach(el => { if (!el.closest('.sg-panel__nav') || el.matches('[data-tab-action]')) el.disabled = true; });
+            document.querySelectorAll('#outForm [data-sign]').forEach(el => { el.style.pointerEvents = 'none'; });
+        }
     }
+
+    // ---------- review data di tab Gate out (partials/review): diperbarui dari server setelah simpan / upload ----------
+    let reviewTimer = null;
+    function refreshReview() {
+        if (!document.getElementById('outReview')) return;
+        clearTimeout(reviewTimer);
+        reviewTimer = setTimeout(async () => {
+            try {
+                const html = await (await fetch(location.href, { headers: { 'Accept': 'text/html' } })).text();
+                const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('outReview');
+                const box = document.getElementById('outReview');
+                if (fresh && box) box.innerHTML = fresh.innerHTML;
+            } catch (e) { /* review tetap yang lama */ }
+        }, 800);
+    }
+    document.addEventListener('sg:media', refreshReview);
 
     // ---------- catat keluar (halaman container yang sudah tiba) ----------
     const outForm = document.getElementById('outForm');
@@ -1341,6 +1925,7 @@
                     const res = await post(url, fd);
                     dirtyTabs.delete(tab);
                     if (tab === 'seal') pads.forEach(p => p.markSaved());
+                    refreshReview();
                     btn.lastElementChild.textContent = res.message || 'Tersimpan';
                     setTimeout(() => { btn.lastElementChild.textContent = label; }, 2000);
                 } catch (err) {
@@ -1350,8 +1935,8 @@
                 }
             });
         }
-        saveButton(document.getElementById('btnStuffSave'), outForm.dataset.stuffingUrl, 'load', 'Simpan data muat');
-        saveButton(document.getElementById('btnSealSave'), outForm.dataset.sealUrl, 'seal', 'Simpan data seal',
+        saveButton(document.getElementById('btnStuffSave'), outForm.dataset.stuffingUrl, 'load', 'Simpan draft');
+        saveButton(document.getElementById('btnSealSave'), outForm.dataset.sealUrl, 'seal', 'Simpan draft',
             fd => pads.filter(p => p.changed()).forEach(p => fd.append('sign_' + p.key, p.data())));
 
         // warna tab: hijau = isian tab lengkap, kuning = tahap berikutnya yang perlu dikerjakan.
@@ -1394,6 +1979,10 @@
             pads.filter(p => p.empty()).forEach(p => { unsigned['sign_' + p.key] = [`Tanda tangan ${p.label} belum diisi.`]; });
             const exitMissing = mediaOf('out_exit_media') ? mediaOf('out_exit_media').missing() : [];
             if (exitMissing.length) unsigned.out_exit_media = exitMissing;
+            // petugas security gate out (scan ID card / cari) wajib kalau bagiannya tampil
+            if (outForm.querySelector('[data-field="gate_out_guards"]') && !outForm.querySelector('input[name="gate_out_guards[]"]')) {
+                unsigned.gate_out_guards = ['Scan ID card minimal 1 petugas security gate out.'];
+            }
             if (Object.keys(unsigned).length) {
                 outErr.show(unsigned);
                 const first = outForm.querySelector(`[data-field="${Object.keys(unsigned).find(k => k !== 'general')}"]`);
@@ -1598,8 +2187,8 @@
                 stopLive();
                 liveBox.hidden = true;
                 const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
-                setStatus(denied ? 'Izin kamera ditolak. Izinkan kamera untuk situs ini di Chrome, atau cari nama / NRK di bawah.'
-                    : 'Kamera tidak bisa dibuka. Cari nama / NRK di bawah.', 'warn');
+                setStatus(denied ? 'Izin kamera ditolak. Izinkan kamera untuk situs ini di Chrome.'
+                    : 'Kamera tidak bisa dibuka. Tutup lalu buka lagi scanner, atau periksa izin kamera Chrome.', 'warn');
             }
         }
         // o.hl: boleh karyawan harian lepas (petugas muat)
@@ -1612,7 +2201,7 @@
             manualInput.value = '';
             resetSearch();
             liveBox.hidden = !canLive;
-            setStatus(canLive ? 'Membuka kamera…' : 'Kamera scan tidak tersedia di koneksi ini (perlu HTTPS / izin kamera Chrome). Cari nama / NRK di bawah.', canLive ? null : 'warn');
+            setStatus(canLive ? 'Membuka kamera…' : 'Kamera scan tidak tersedia di koneksi ini (perlu HTTPS / izin kamera Chrome).', canLive ? null : 'warn');
             scanDlg.hidden = false;
             document.body.classList.add('sg-noscroll');
             scanDlg.querySelector('[data-scan-close]').focus();
@@ -1622,6 +2211,9 @@
                 startLive();
             }
         }
+        // dipakai script lain (Catat jam tiba di form gate in): pilih 1 karyawan lewat scan ID card / cari NRK
+        window.sgOpenScanner = openScanner;
+        window.sgAddPerson = addPerson;
         function closeScanner() {
             stopLive();
             scanDlg.hidden = true;
@@ -1733,7 +2325,6 @@
 
     const editing = form.dataset.mode === 'edit';   // perbaiki data container yang sudah tiba / keluar
     const chunkSize = parseInt(form.dataset.chunk, 10);
-    const btnDraft = document.getElementById('btnDraft');
     const btnSubmit = document.getElementById('btnSubmit');
     const thumbs = document.getElementById('contThumbs');
     const busy = new Set();          // upload yang sedang berjalan
@@ -1756,16 +2347,52 @@
         panels.forEach(p => { p.hidden = p.dataset.panel !== name; });
         if (scroll) stepper.scrollIntoView({ block: 'start' });
     }
-    // tombol sebelumnya / berikutnya di bawah tiap tab
-    panels.forEach((panel, i) => {
+    // tombol sebelumnya / berikutnya di bawah tiap tab; form baru: Simpan draft di kiri tombol berikutnya,
+    // tab terakhir (Hasil): Simpan draft + Simpan pemeriksaan
+    // satu tab bisa terdiri dari beberapa elemen [data-panel] (mode edit, tab Muat: lokasi + data muat + centang carton):
+    // navigasi di bawah elemen terakhir tab itu
+    const tabNames = [...new Set(panels.map(p => p.dataset.panel))]
+        .sort((a, b) => tabs.findIndex(li => li.dataset.tab === a) - tabs.findIndex(li => li.dataset.tab === b));
+    tabNames.forEach((name, i) => {
         const nav = document.createElement('div');
         nav.className = 'sg-panel__nav';
-        const prev = panels[i - 1], next = panels[i + 1];
-        const label = p => stepper.querySelector(`[data-tab="${p.dataset.panel}"] a`).textContent.replace(/^\d+\.\s*/, '');
-        nav.innerHTML = (prev ? `<button type="button" class="sg-btn" data-go="${prev.dataset.panel}">‹ ${label(prev)}</button>` : '<span></span>')
-            + (next ? `<button type="button" class="sg-btn sg-btn--primary" data-go="${next.dataset.panel}">${label(next)} ›</button>` : '');
-        panel.appendChild(nav);
+        const prev = tabNames[i - 1], next = tabNames[i + 1];
+        const label = n => stepper.querySelector(`[data-tab="${n}"] a`).textContent.replace(/^\d+\.\s*/, '');
+        nav.innerHTML = (prev ? `<button type="button" class="sg-btn" data-go="${prev}">‹ ${label(prev)}</button>` : '<span></span>')
+            + '<div class="sg-panel__go">'
+            + (editing ? `<button type="button" class="sg-btn ${next ? '' : 'sg-btn--primary'}" data-save disabled>Belum ada perubahan</button>`
+                : '<button type="button" class="sg-btn" data-draft>Simpan draft</button>')
+            + (next ? `<button type="button" class="sg-btn sg-btn--primary" data-go="${next}">${label(next)} ›</button>` : '')
+            + '</div>';
+        if (!next && !editing) nav.querySelector('.sg-panel__go').appendChild(btnSubmit);
+        const last = panels.filter(p => p.dataset.panel === name).pop();
+        nav.dataset.panel = name;
+        if (last.classList.contains('sg-panel')) last.appendChild(nav); else { last.after(nav); panels.push(nav); }   // ikut disembunyikan showTab
     });
+    const draftBtns = Array.from(form.querySelectorAll('[data-draft]'));
+    const saveBtns = Array.from(form.querySelectorAll('[data-save]'));   // mode edit: Simpan perubahan per tab
+    const editState = form.querySelector('[data-edit-state]');
+    // bar "Mode edit" menempel tepat di bawah baris tab
+    const syncStepperH = () => document.documentElement.style.setProperty('--stepper-h', stepper.offsetHeight + 'px');
+    syncStepperH();
+    window.addEventListener('resize', syncStepperH);
+    // mode edit: foto & video muat / seal / keluar (process-input) langsung tersimpan saat diambil; tanda tangan ikut Simpan perubahan
+    form.querySelectorAll('[data-out-media]').forEach(initOutMedia);
+    const editPads = Array.from(form.querySelectorAll('[data-sign]')).map(initSignPad);
+    // mode edit, container di MIF lain / dalam perjalanan: tab Muat, Seal, Gate out hanya dilihat (server melewati data ini)
+    if (form.dataset.processLocked === '1') {
+        form.querySelectorAll('[data-panel="load"], [data-panel="seal"], [data-panel="out"]').forEach(p => {
+            if (p.matches('[data-door], #ckSection')) return;
+            p.querySelectorAll('input, select, textarea, button').forEach(el => { if (!el.closest('.sg-panel__nav')) el.disabled = true; });
+            p.querySelectorAll('[data-sign]').forEach(el => { el.style.pointerEvents = 'none'; });
+        });
+    }
+    // truk sudah keluar: hanya foto & video yang bisa diubah, isian lain terkunci (server juga menolak Simpan perubahan)
+    if (form.dataset.mediaOnly === '1') {
+        const keep = el => el.closest('[data-upload], [data-sim-open], [data-out-media], .sg-sim__upload, #contThumbs, .sg-panel__nav, #ckSection, [data-door], [data-field="gate_port_at"]');
+        form.querySelectorAll('input, select, textarea, button').forEach(el => { if (!keep(el)) el.disabled = true; });
+        form.classList.add('is-media-only');
+    }
     form.addEventListener('click', e => {
         const btn = e.target.closest('[data-go]');
         if (btn) showTab(btn.dataset.go, true);
@@ -1884,10 +2511,44 @@
         syncStepper();
         gateTabs.sync();
     }
-    form.addEventListener('input', e => {
+    // ada perubahan yang perlu disimpan (foto / video, centang carton, lokasi pintu langsung tersimpan sendiri)
+    function syncSave() {
+        saveBtns.forEach(b => {
+            if (b.classList.contains('is-loading')) return;
+            b.disabled = !dirty;
+            b.textContent = dirty ? 'Simpan perubahan' : 'Belum ada perubahan';
+        });
+        if (editState) {
+            editState.textContent = dirty ? 'Ada perubahan belum disimpan' : 'Belum ada perubahan';
+            editState.classList.toggle('is-dirty', dirty);
+        }
+    }
+    function markDirty(target) {
+        if (target.type === 'file' || target.closest('#ckSection, [data-door], [data-out-media], [data-upload], .sg-sim__upload')) return;
         dirty = true;
+        // tab yang isiannya berubah diberi titik sampai disimpan
+        const panel = target.closest('[data-panel]');
+        const li = panel && stepper.querySelector(`[data-tab="${panel.dataset.panel}"]`);
+        if (li && editing) li.classList.add('is-dirty');
+        syncSave();
+    }
+    form.addEventListener('input', e => {
+        markDirty(e.target);
         if (e.target.name === 'contno') upperOnInput(e.target);
         syncAll();
+    });
+    form.addEventListener('change', e => markDirty(e.target));
+    syncSave();
+    // tanda tangan baru di pad (canvas tidak memicu input)
+    form.querySelectorAll('[data-sign] canvas').forEach(cv => cv.addEventListener('pointerup', () => markDirty(cv)));
+    const cancelLink = form.querySelector('[data-edit-cancel]');
+    if (cancelLink) cancelLink.addEventListener('click', async e => {
+        if (!dirty) return;
+        e.preventDefault();
+        if (await sgConfirm('Perubahan yang belum disimpan akan hilang.', { title: 'Batalkan edit?', type: 'warning', okText: 'Ya, batalkan', cancelText: 'Lanjut edit' })) {
+            dirty = false;
+            location.href = cancelLink.href;
+        }
     });
     form.addEventListener('change', syncAll);
     syncAll();
@@ -1901,13 +2562,14 @@
         });
         fd.append('checklist', checklistJson());
         form.querySelectorAll('input[name="gate_in_guards[]"]').forEach(i => fd.append(i.name, i.value));
-        // data seal hanya ada di mode edit setelah truk keluar
+        // data seal & muat: tab Seal / Muat di mode edit (process-input)
         ['gate_seal_receiver_nrk', 'gate_seal_installer_nrk', 'gate_seal_supervisor_nrk', 'gate_seal_inspector_nrk'].forEach(n => {
             if (form.elements[n]) fd.append(n, val(n));
         });
         form.querySelectorAll('input[name="seal_check[]"]:checked').forEach(cb => fd.append('seal_check[]', cb.value));
-        // data muat (berita acara stuffing & dokumen pengiriman) di mode edit setelah keluar
+        // data muat (berita acara stuffing & dokumen pengiriman)
         form.querySelectorAll('[data-stuffing] input[name]').forEach(i => fd.append(i.name, i.value));
+        editPads.filter(p => p.changed()).forEach(p => fd.append('sign_' + p.key, p.data()));
         return fd;
     }
 
@@ -2281,23 +2943,25 @@
         }
     });
 
-    // ---------- simpan draft / kedatangan / perubahan ----------
-    if (btnDraft) btnDraft.addEventListener('click', async () => {
+    // ---------- simpan draft / pemeriksaan / perubahan ----------
+    // Simpan draft (tombol di setiap tab)
+    draftBtns.forEach(btn => btn.addEventListener('click', async () => {
         clearErrors();
-        setLoading(btnDraft, true);
+        setLoading(btn, true);
         try {
             await post(form.dataset.draftUrl, fields());
             dirty = false;
-            btnDraft.textContent = 'Draft tersimpan';
-            setTimeout(() => { btnDraft.textContent = 'Simpan draft'; }, 2000);
+            draftBtns.forEach(b => { b.textContent = 'Draft tersimpan'; });
+            setTimeout(() => draftBtns.forEach(b => { b.textContent = 'Simpan draft'; }), 2000);
         } catch (err) {
             showErrors(err.errors || { media: [err.message] }, !!err.errors);
         } finally {
-            setLoading(btnDraft, false);
+            setLoading(btn, false);
         }
-    });
+    }));
 
-    btnSubmit.addEventListener('click', async () => {
+    async function submitForm(e) {
+        const btn = e.currentTarget;
         clearErrors();
         if (busy.size) {
             showErrors({ media: ['Tunggu upload foto/video selesai.'] }, false);
@@ -2322,20 +2986,23 @@
                     : ['Simpan perubahan?', 'Jam tiba dan jam keluar tidak berubah.', 'question', 'Ya, simpan'];
         } else {
             ask = val('gate_result') === '0'
-                ? ['Catat kedatangan TIDAK LULUS?', 'Container tidak boleh dimuat. Jam kedatangan diambil saat ini dan tidak bisa diubah.', 'warning', 'Ya, catat']
-                : ['Catat kedatangan sekarang?', 'Jam kedatangan diambil saat ini dan tidak bisa diubah.', 'question', 'Ya, catat'];
+                ? ['Simpan pemeriksaan TIDAK LULUS?', 'Container tidak boleh dimuat. Jam gate in diambil saat ini dan tidak bisa diubah.', 'warning', 'Ya, simpan']
+                : ['Simpan pemeriksaan sekarang?', 'Jam gate in diambil saat ini dan tidak bisa diubah.', 'question', 'Ya, simpan'];
         }
         if (!await sgConfirm(ask[1], { title: ask[0], type: ask[2], okText: ask[3] })) return;
-        setLoading(btnSubmit, true);
+        setLoading(btn, true);
         try {
             const res = await post(editing ? form.dataset.updateUrl : form.dataset.storeUrl, fields());
             dirty = false;
             window.location.href = res.redirect;
         } catch (err) {
             showErrors(err.errors || { media: [err.message] }, !!err.errors);
-            setLoading(btnSubmit, false);
+            setLoading(btn, false);
+            syncSave();
         }
-    });
+    }
+    btnSubmit.addEventListener('click', submitForm);
+    saveBtns.forEach(b => b.addEventListener('click', submitForm));
 
     window.addEventListener('beforeunload', e => {
         if (dirty || busy.size) { e.preventDefault(); e.returnValue = ''; }
@@ -2350,10 +3017,10 @@
 <script>
 // Realtime websocket (window.ShipRT): event "cont" = container berubah (Security Gate HP lain,
 // mulai / selesai stuffing, shipment plan) -> daftar container & jumlah filter dimuat ulang tanpa
-// reload halaman; event "pack" = carton berubah (scan stuffing) -> ceklis carton container terpilih.
+// reload halaman; event "pack" = carton berubah (scan stuffing) -> centang carton container terpilih.
 (function () {
     const RT = window.ShipRT;
-    // truk LCL bersama: perubahan SP mana pun di truk ini dianggap container terpilih; carton mengikuti SP yang diceklis
+    // truk LCL bersama: perubahan SP mana pun di truk ini dianggap container terpilih; carton mengikuti SP yang dicentang
     @php
         $rtSel = $hasSel ? [
             'contpk'   => (int) $selected->contpk,
@@ -2409,7 +3076,7 @@
             return;
         }
         if (!d.self) later('list', refreshList);
-        if (mine && window.sgCartonsReload) later('ck', window.sgCartonsReload); // mulai / selesai stuffing ikut mengunci ceklis
+        if (mine && window.sgCartonsReload) later('ck', window.sgCartonsReload); // mulai / selesai stuffing ikut mengunci centang
         if (SEL && (d.contpk === SEL.contpk || SEL.contpks.includes(d.contpk)) && !d.self) notifyChanged();
     });
     // baru tersambung lagi setelah putus: kejar perubahan selama offline

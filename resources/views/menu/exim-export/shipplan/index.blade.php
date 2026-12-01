@@ -70,6 +70,39 @@
             font-size: .82rem;
         }
 
+        /* tanda SP LCL yang digabung satu truk (kolom ID Shipplan) */
+        .sp-truck-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            margin-top: 2px;
+            padding: 1px 7px;
+            border-radius: 999px;
+            background: #EEF4FF;
+            color: #3538CD;
+            font-size: .68rem;
+            font-weight: 600;
+            white-space: nowrap;
+            cursor: help;
+        }
+
+        .sp-truck-tag.is-leader {
+            background: #3538CD;
+            color: #FFFFFF;
+        }
+
+        /* label Induk: kapsul kecil di dalam badge */
+        .sp-truck-tag b {
+            padding: 0 5px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, .22);
+            font-weight: 700;
+        }
+
+        .sp-truck-tag i {
+            font-size: 11px;
+        }
+
         .sp-idship-pic {
             display: inline-flex;
             align-items: center;
@@ -2862,10 +2895,12 @@
 
             function isRowCancelled(row) {
                 const guserpk = {{ (int) Session::get('guserpk', 0) }};
+                // Manager EXIM boleh mengubah semua shipment (ShipplanAccess::canEdit): SP grup lain tidak dikunci
+                const isManager = @json(\App\Services\ShipplanAccess::isManager());
                 if (!row) {
                     return false;
                 }
-                return row.stscancel == 1 || row.guserpk != guserpk;
+                return row.stscancel == 1 || (!isManager && row.guserpk != guserpk);
             }
 
             // ============================================================
@@ -3147,15 +3182,26 @@
                                 field: 'idship',
                                 title: 'ID Shipplan<br>/PIC',
                                 align: 'center',
-                                width: 130,
+                                // cukup untuk badge "1 truk · N SP · Induk" dalam satu baris
+                                width: 175,
                                 formatter: function(v, row) {
                                     const idShip = v ? escapeHtml(v) : '-';
                                     const pic = row.login ? escapeHtml(row.login) : '-';
                                     const guserpk = {{ (int) Session::get('guserpk', 0) }};
+                                    // SP LCL yang digabung satu truk (menu Satu truk, cont.gate_trip): tanda + SP lain di truk itu
+                                    const t = row.truck;
+                                    const truckTip = t ? `Satu truk LCL (${t.count} SP)` +
+                                        (t.leader ? ` · induk ${t.leader}` : '') +
+                                        `\nBersama: ${t.others.join(', ')}` : '';
+                                    const truckBadge = t ?
+                                        `<span class="sp-truck-tag ${t.is_leader ? 'is-leader' : ''}" title="${escapeHtml(truckTip)}">
+                                            <i class="bi bi-truck"></i><span>1 truk · ${t.count} SP</span>${t.is_leader ? '<b>Induk</b>' : ''}
+                                        </span>` : '';
 
                                     return `
                                         <div class="sp-idship-stack justify-content-center align-items-center">
                                             <span class="sp-cell-mono sp-idship-main">${idShip}</span>
+                                            ${truckBadge}
                                             ${
                                                 guserpk === 7
                                                     ? `<span class="sp-idship-pic">
@@ -6037,6 +6083,8 @@
 
                         // // kosongkan list container lama, lalu isi ulang sesuai data dari server
                         stage = 'containers';
+                        // lokasi tiba per container (MIF 1 / MIF 2) + komposisi carton, lihat modalContainer
+                        if (window.mcMif) window.mcMif.setData(data);
                         containerList.innerHTML = '';
                         if (data.containers && data.containers.length) {
                             // simpan URL foto lama (kalau ada) ke Map DULUAN, dipakai syncContainerFotoTab().
@@ -7116,7 +7164,7 @@
                         <div class="mgs-header">
                             <div class="mgs-icon"><i class="bi bi-intersect"></i></div>
                             <div class="flex-fill">
-                                <h5 class="mgs-title">Gabung Shipment</h5>
+                                <h5 class="mgs-title">Gabung PO</h5>
                                 <p class="mgs-sub">Pilih shipment plan yang digabung ke
                                     <span class="mgs-chip mgs-chip-id"><i class="bi bi-hash"></i><span id="mgsIdship">-</span></span>
                                     <span class="mgs-chip"><i class="bi bi-person-badge"></i> <span id="mgsBuyer">-</span></span>
@@ -7240,7 +7288,7 @@
                     + (diffBuyer.length ? `• Buyer berbeda (${diffBuyer.join(', ')}) ikut ditambahkan ke buyer ${target}\n` : '')
                     + `\nLanjutkan?`, {
                         type: 'warning',
-                        title: 'Gabung shipment?',
+                        title: 'Gabung PO?',
                         okText: 'Ya, gabungkan',
                     });
                 if (!ok) return;
@@ -7357,7 +7405,7 @@
                         <div class="trk-header">
                             <div class="trk-icon"><i class="bi bi-truck"></i></div>
                             <div class="flex-fill">
-                                <h5 class="trk-title">Satu truk (LCL)</h5>
+                                <h5 class="trk-title">Gabung SP</h5>
                                 <p class="trk-sub">Beberapa shipment plan LCL diangkut satu truk. Security mengisi data truk sekali, otomatis tersimpan di semua SP.
                                     <span class="trk-chip"><i class="bi bi-hash"></i><span id="trkIdship">-</span></span></p>
                             </div>
@@ -7859,12 +7907,12 @@
                     </button>
                     {{-- gabung shipment lain ke shipment ini: PO pindah, carton shipment asal di-unload, shipment asal Cancel --}}
                     <button type="button" id="menu_merge" class="sp-action-item" onclick="onActionClick('merge')">
-                        <i class="bi bi-intersect"></i> Gabung Shipment
+                        <i class="bi bi-intersect"></i> Gabung PO
                     </button>
                     {{-- beberapa SP LCL dalam satu truk (security isi data truk sekali); khusus Manager EXIM --}}
                     @if (\App\Services\ShipplanAccess::isManager())
                         <button type="button" id="menu_truck" class="sp-action-item" onclick="onActionClick('truck')">
-                            <i class="bi bi-truck"></i> Satu truk (LCL)
+                            <i class="bi bi-truck"></i> Gabung SP
                         </button>
                     @endif
                     {{-- muncul kalau stuffing 100% (toggleActionMenu); carton -> status 7, PO selesai -> po.sts 1 --}}

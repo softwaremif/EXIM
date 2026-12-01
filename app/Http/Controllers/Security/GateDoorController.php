@@ -12,7 +12,10 @@ use Illuminate\Validation\Rule;
 /**
  * Lokasi stuffing di tablet Security Gate (table cont_stuffing, lihat GateController::STUFFING_TABLE):
  *  - aktifkan  container masuk ke pintu di pos MIF security (juga "terima" container pindahan)
- *  - pindah    container pindah ke MIF lain, cukup dicatat jamnya (dari pintu, atau dari area tanpa pintu)
+ *  - pindah    container pindah ke MIF lain dengan alasan & foto dokumentasi (dari pintu, atau dari area tanpa pintu);
+ *              selama dalam perjalanan semua proses lain dikunci
+ *  - terima    security MIF tujuan menerima kedatangan pindahan (status "diterima", belum di pintu); baru setelah itu
+ *              pintu MIF tujuan bisa diaktifkan. MIF tujuan juga bisa mengembalikan ke MIF asal (= pindah balik)
  *  - batal     salah pilih pintu: kunjungan ditutup tanpa dianggap pindah
  *  - selesai   selesai muat: truk meninggalkan pintu (pintu kosong untuk truk lain), menunggu gate out di pabrik
  *  - keluar    keluar cepat dengan jam pilihan tanpa proses gate out, hanya urutan jam yang dicek (quickOut)
@@ -62,13 +65,20 @@ class GateDoorController extends GateController
         $pintu = (int) $v['pintu'];
         abort_if($pintu > self::DOORS[$mif], 422, "MIF {$mif} hanya punya " . self::DOORS[$mif] . ' pintu.');
         $this->ensurePos($mif);
+        // pintu hanya di MIF tempat container berada; pindahan harus diterima dulu
+        $state = $this->stuffingState($cont);
+        if ($state->transit) {
+            abort(422, "Container sedang pindah ke MIF {$state->last->tujuan_mif}. Tekan Terima kedatangan dulu, baru aktifkan pintu.");
+        }
+        abort_if($state->mif !== null && $state->mif !== $mif, 422, "Container ada di MIF {$state->mif}. Pindahkan dulu ke MIF {$mif} kalau mau stuffing di sana.");
 
         $active = DB::table(self::STUFFING_TABLE)->where('contpk', $cont->contpk)->where('aktif', 1)->first();
         if ($active) {
-            abort(422, "Container ini masih aktif di MIF {$active->mif} pintu {$active->pintu}. Pindahkan atau batalkan dulu.");
+            abort(422, "Container ini masih aktif di MIF {$active->mif} " . self::doorLabel((int) $active->mif, (int) $active->pintu) . '. Pindahkan atau batalkan dulu.');
         }
         $this->ensureDoorFree($mif, $pintu);
 
+        $this->closeReceived((int) $cont->contpk, now());
         try {
             DB::table(self::STUFFING_TABLE)->insert([
                 'contpk'       => $cont->contpk,
@@ -89,30 +99,57 @@ class GateDoorController extends GateController
             throw $e;
         }
 
-        return response()->json(['success' => true, 'message' => "Container aktif di MIF {$mif} pintu {$pintu}."]);
+        return response()->json(['success' => true, 'message' => "Container aktif di MIF {$mif} " . self::doorLabel($mif, $pintu) . '.']);
     }
 
+    // alasan pindah MIF (dialog Pindah factory); "Lainnya" wajib catatan
+    // "Lanjut muat (SP gabungan)": EXIM memilih lokasi Gabungan (cont.mif_tiba 12 / 21), selesai di MIF tiba pertama lalu lanjut
+    const MOVE_REASON_MIXED = 'Lanjut muat (SP gabungan)';
+    const MOVE_REASONS = [self::MOVE_REASON_MIXED, 'Barang belum siap', 'Pintu penuh', 'Permintaan finishing / PPIC', 'Lainnya'];
+    const MAX_MOVE_PHOTOS = 3;
+
+    /**
+     * Pindah ke MIF lain: tujuan, alasan (+ catatan), foto dokumentasi wajib 1-3 (truk / container saat dipindah).
+     * Foto disimpan sebagai pindah_<stfpk>_*.jpg di folder media container, daftar nama file di cont_stuffing.foto
+ * (lihat GateController::visitPhotos).
+     */
     public function move(Request $request, $contpk)
     {
         $cont = $this->stuffableCont($contpk);
         $v = $request->validate([
             'tujuan_mif' => ['required', 'integer', Rule::in(array_keys(self::DOORS))],
-            'catatan'    => 'nullable|string|max:255',
-        ], ['catatan.max' => 'Catatan maksimal 255 karakter.']);
+            'alasan'     => ['required', Rule::in(self::MOVE_REASONS)],
+            'catatan'    => 'nullable|required_if:alasan,Lainnya|string|max:200',
+            'foto'       => 'required|array|min:1|max:' . self::MAX_MOVE_PHOTOS,
+            'foto.*'     => 'file|image|max:15360',
+        ], [
+            'alasan.required'     => 'Pilih alasan pindah.',
+            'catatan.required_if' => 'Alasan Lainnya: isi catatan.',
+            'catatan.max'         => 'Catatan maksimal 200 karakter.',
+            'foto.required'       => 'Ambil minimal 1 foto dokumentasi pindah.',
+            'foto.max'            => 'Foto dokumentasi maksimal ' . self::MAX_MOVE_PHOTOS . '.',
+            'foto.*.image'        => 'File dokumentasi harus berupa foto.',
+        ]);
         $state = $this->stuffingState($cont);
         $from = $state->mif ?? $this->posMif();
         abort_if($from === null, 422, 'Posisi container belum diketahui. Login dengan akun security pos MIF.');
         abort_if((int) $v['tujuan_mif'] === $from, 422, "Container sudah di MIF {$from}.");
         $this->ensurePos($from);
 
-        $note = isset($v['catatan']) && trim($v['catatan']) !== '' ? trim($v['catatan']) : null;
+        $text = trim(preg_replace('/\s+/', ' ', (string) ($v['catatan'] ?? '')));
+        // dalam perjalanan + MIF tujuan memindahkan balik = dikembalikan (kedatangan tidak diterima)
+        $prefix = $state->transit ? 'Dikembalikan ke MIF ' . $v['tujuan_mif'] . ' · ' : '';
+        $note = \Illuminate\Support\Str::limit($prefix . $v['alasan'] . ($text !== '' ? ': ' . $text : ''), 255, '');
         $close = ['tujuan_mif' => (int) $v['tujuan_mif'], 'catatan' => $note];
-        if ($state->active) {
-            $this->closeVisit($cont->contpk, 'pindah', now(), $close);
-        } else {
+        $stfpk = DB::transaction(function () use ($cont, $state, $from, $close) {
+            $this->closeReceived((int) $cont->contpk, now());
+            if ($state->active) {
+                $this->closeVisit($cont->contpk, 'pindah', now(), $close);
+                return (int) $state->active->stfpk;
+            }
             // belum masuk pintu (mis. barang belum siap): dicatat di area factory (pintu 0) lalu pindah
             $since = $state->transit ? $state->last->keluar : ($cont->actcontdate ?: now());
-            DB::table(self::STUFFING_TABLE)->insert($close + [
+            return (int) DB::table(self::STUFFING_TABLE)->insertGetId($close + [
                 'contpk'        => $cont->contpk,
                 'exportpk'      => $cont->exportpk,
                 'mif'           => $from,
@@ -124,9 +161,74 @@ class GateDoorController extends GateController
                 'status'        => 'pindah',
                 'aktif'         => null,
             ]);
+        });
+
+        // foto dokumentasi (sudah dikompres di perangkat; yang masih besar dikecilkan di server)
+        $folder = $this->mediaFolder($cont->contpk);
+        if (!is_dir($folder)) {
+            mkdir($folder, 0775, true);
+        }
+        $saved = [];
+        foreach ($request->file('foto') as $i => $file) {
+            $path = $file->getRealPath();
+            $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($path) ?: '';
+            $ext = $this->compactImage($path, $mime) ?: (['image/png' => 'png', 'image/webp' => 'webp'][$mime] ?? 'jpg');
+            $name = "pindah_{$stfpk}_" . date('YmdHis') . "_{$i}_" . \Illuminate\Support\Str::lower(\Illuminate\Support\Str::random(4)) . ".{$ext}";
+            copy($path, "{$folder}/{$name}");
+            $saved[] = $name;
+        }
+        // daftar file dicatat di kolom foto (kalau sudah ada); nama file pindah_<stfpk>_* tetap jadi cadangan
+        if ($this->visitFotoReady()) {
+            DB::table(self::STUFFING_TABLE)->where('stfpk', $stfpk)->update(['foto' => json_encode($saved)]);
         }
 
         return response()->json(['success' => true, 'message' => "Container dicatat pindah dari MIF {$from} ke MIF {$v['tujuan_mif']}."]);
+    }
+
+    /**
+     * Terima kedatangan pindahan (security MIF tujuan): container tercatat di MIF tujuan (status "diterima", belum di
+     * pintu). Setelah ini MIF tujuan bisa mengaktifkan pintu / melanjutkan proses.
+     */
+    public function receive(Request $request, $contpk)
+    {
+        $cont = $this->stuffableCont($contpk);
+        $state = $this->stuffingState($cont);
+        abort_unless($state->transit, 422, 'Container ini tidak sedang dalam perjalanan pindah MIF.');
+        $to = (int) $state->last->tujuan_mif;
+        $pos = $this->posMif();
+        abort_if($pos !== null && $pos !== $to, 403, "Kedatangan di MIF {$to} diterima oleh security MIF {$to}.");
+        DB::table(self::STUFFING_TABLE)->insert([
+            'contpk'       => $cont->contpk,
+            'exportpk'     => $cont->exportpk,
+            'mif'          => $to,
+            'pintu'        => 0,
+            'masuk_at'     => now(),
+            'masuk_userpk' => Session::get('userpk'),
+            'status'       => 'diterima',
+            'aktif'        => null,
+        ]);
+
+        return response()->json(['success' => true, 'message' => "Kedatangan diterima di MIF {$to}. Aktifkan pintu untuk mulai stuffing."]);
+    }
+
+    // ubah nama pintu (halaman Pintu); security pos MIF itu saja, akun lain bebas. Nama kosong = kembali "Pintu N"
+    public function renameDoor(Request $request)
+    {
+        $v = $request->validate([
+            'mif'   => ['required', 'integer', Rule::in(array_keys(self::DOORS))],
+            'pintu' => 'required|integer|min:1',
+            'nama'  => 'nullable|string|max:30',
+        ], ['nama.max' => 'Nama pintu maksimal 30 karakter.']);
+        $mif = (int) $v['mif'];
+        $pintu = (int) $v['pintu'];
+        abort_if($pintu > self::DOORS[$mif], 422, "MIF {$mif} hanya punya " . self::DOORS[$mif] . ' pintu.');
+        $pos = $this->posMif();
+        abort_if($pos !== null && $pos !== $mif, 403, "Nama pintu MIF {$mif} diubah oleh security MIF {$mif}.");
+        $name = trim(preg_replace('/\s+/', ' ', (string) ($v['nama'] ?? '')));
+        self::saveDoorName($mif, $pintu, $name);
+
+        return response()->json(['success' => true, 'label' => self::doorLabel($mif, $pintu),
+            'message' => $name !== '' ? "Pintu {$pintu} MIF {$mif} sekarang bernama {$name}." : "Nama pintu {$pintu} MIF {$mif} dihapus."]);
     }
 
     public function cancel(Request $request, $contpk)
@@ -137,7 +239,7 @@ class GateDoorController extends GateController
         $this->ensurePos((int) $active->mif);
         $this->closeVisit($cont->contpk, 'batal', now());
 
-        return response()->json(['success' => true, 'message' => "Pintu {$active->pintu} MIF {$active->mif} dikosongkan."]);
+        return response()->json(['success' => true, 'message' => self::doorLabel((int) $active->mif, (int) $active->pintu) . " MIF {$active->mif} dikosongkan."]);
     }
 
     public function finish(Request $request, $contpk)
@@ -148,7 +250,7 @@ class GateDoorController extends GateController
         $this->ensurePos((int) $active->mif);
         $this->closeVisit($cont->contpk, 'selesai', now());
 
-        return response()->json(['success' => true, 'message' => "Selesai muat. Pintu {$active->pintu} MIF {$active->mif} kosong, container menunggu gate out."]);
+        return response()->json(['success' => true, 'message' => 'Selesai muat. ' . self::doorLabel((int) $active->mif, (int) $active->pintu) . " MIF {$active->mif} kosong, container menunggu gate out."]);
     }
 
     /**
@@ -180,6 +282,7 @@ class GateDoorController extends GateController
         if ($last) {
             $this->ensurePos((int) $last->mif);
         }
+        $this->ensureProcessable($cont);
         $at = $this->chosenExitTime($request, $cont);
         // riwayat lokasi: "Keluar cepat · <alasan>: <catatan>" (kolom catatan maks. 255)
         $text = trim(preg_replace('/\s+/', ' ', (string) ($v['catatan'] ?? '')));
@@ -190,6 +293,7 @@ class GateDoorController extends GateController
         DB::transaction(function () use ($cont, $at, $last, $note, $mif) {
             DB::table('cont')->where('contpk', $cont->contpk)->update(['gate_out_at' => $at, 'gate_out_userpk' => Session::get('userpk')]);
             $this->syncTrip($cont->contpk);
+            $this->closeReceived((int) $cont->contpk, $at);
             // masih di pintu: kunjungan ditutup "keluar" dengan catatan; tidak di pintu (selesai muat / area factory):
             // baris riwayat baru "keluar" tanpa pintu supaya catatan tetap tercatat di riwayat lokasi
             if (!$this->closeVisit($cont->contpk, 'keluar', $at, ['catatan' => $note]) && $mif && $this->doorsReady()) {
@@ -236,6 +340,6 @@ class GateDoorController extends GateController
         $busy = DB::table(self::STUFFING_TABLE . ' as s')->join('cont', 'cont.contpk', '=', 's.contpk')
             ->where('s.mif', $mif)->where('s.pintu', $pintu)->where('s.aktif', 1)
             ->first(['cont.contpk', 'cont.contno', 'cont.type', 'cont.nopol']);
-        abort_if($busy, 422, "Pintu {$pintu} MIF {$mif} sedang dipakai " . ($busy ? $this->identOf($busy) : '') . '. Pilih pintu lain.');
+        abort_if($busy, 422, self::doorLabel($mif, $pintu) . " MIF {$mif} sedang dipakai " . ($busy ? $this->identOf($busy) : '') . '. Pilih pintu lain.');
     }
 }

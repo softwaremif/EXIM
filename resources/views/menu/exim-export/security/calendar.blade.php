@@ -57,7 +57,7 @@
 
             <section class="cal-side__sec">
                 <label class="cal-side__label" for="calQ">Cari</label>
-                <input type="search" class="cal-input" id="calQ" placeholder="Container, plat, shipment, buyer, PO, OP, PIC" autocomplete="off">
+                <input type="search" class="cal-input" id="calQ" placeholder="Container, pelat, shipment, buyer, PO, OP, PIC" autocomplete="off">
             </section>
 
             <section class="cal-side__sec">
@@ -260,7 +260,7 @@
     // ---------- potongan tampilan ----------
     const mark = s => `<i class="cal-mk st-${s}" aria-hidden="true"></i>`;
     const stText = s => `<span class="cal-st st-${s}">${mark(s)}${ST[s]}</span>`;
-    const identHtml = c => c.ident ? esc(c.ident) : `<span class="cal-muted">${c.is_lcl ? 'plat belum diisi' : 'no. container belum diisi'}</span>`;
+    const identHtml = c => c.ident ? esc(c.ident) : `<span class="cal-muted">${c.is_lcl ? 'pelat belum diisi' : 'no. container belum diisi'}</span>`;
     const kindHtml = c => c.is_lcl ? 'LCL' : esc(c.type);
 
     function diffHtml(c) {
@@ -272,7 +272,35 @@
         return '<span>tepat waktu</span>';
     }
 
-    // satu container di panel detail: baris judul + tabel data
+    // ringkasan seperti card daftar Security: tahap proses (persentase isian) + progress stuffing per MIF
+    const STAGE_ICON = {
+        done: '<svg class="sg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
+        fail: '<svg class="sg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    };
+    const num = n => Number(n || 0).toLocaleString('id-ID');
+    function summaryHtml(c) {
+        const stages = (c.stages || []).map(([label, state, info, pct, miss]) => `
+            <li class="is-${state}"${state === 'current' ? ' aria-current="step"' : ''} title="${esc(label)} · data ${pct}%${miss && miss.length ? '\nBelum: ' + esc(miss.join(', ')) : ''}">
+                <span class="sg-stages__dot">${STAGE_ICON[state] || ''}</span>
+                <span class="sg-stages__label">${esc(label)}</span>
+                <span class="sg-stages__pct ${pct >= 100 ? 'is-full' : (pct > 0 ? 'is-part' : '')}">${pct}%</span>
+                <span class="sg-stages__info">${esc(info || '')}</span>
+            </li>`).join('');
+        const s = c.stuff;
+        let stuff = '';
+        if (s) {
+            const t = Math.max(1, s.total);
+            stuff = `<div class="sg-card__stuff ${s.total && s.done === s.total ? 'is-done' : ''}">
+                <div class="sg-card__stuff-text"><span>Stuffing <b>${s.pct}%</b></span>
+                    <span>${s.total ? `<b>${num(s.done)}</b> / ${num(s.total)} carton${s.scanned ? ` · ${num(s.scanned)} siap dicentang` : ''}` : '0 / 0 carton · belum ada carton dari EXIM'}</span></div>
+                <div class="sg-card__stuff-bar" role="progressbar" aria-label="Progress stuffing"><i class="is-ok" style="width:${s.done / t * 100}%"></i><i class="is-scan" style="width:${s.scanned / t * 100}%"></i></div>
+                ${s.total && s.mifs && s.mifs.length ? `<div class="sg-card__stuff-mifs">${s.mifs.map(m => `<span class="${m.done === m.total ? 'is-done' : ''}">${m.mif === '-' ? 'Tanpa MIF' : 'MIF ' + esc(m.mif)} <b>${num(m.done)}</b> / ${num(m.total)}</span>`).join('')}</div>` : ''}
+            </div>`;
+        }
+        return stages || stuff ? `<div class="cal-entry__summary">${stages ? `<ol class="sg-stages" aria-label="Tahap proses">${stages}</ol>` : ''}${stuff}</div>` : '';
+    }
+
+    // satu container di panel detail: baris judul + ringkasan tahap / stuffing + tabel data
     function entry(c, ctx) {
         const rows = [
             ['ECA', c.eta ? fmtDay(c.eta) : '<span class="cal-muted">belum diisi</span>'],
@@ -285,7 +313,7 @@
             ['Forwarder', esc(c.fwd || '—')],
             ['Ekspedisi', esc(c.ekspedisi || '—')],
             ['PIC EXIM', c.pic ? `${esc(c.pic)}${c.pic_email ? ` <small>${esc(c.pic_email)}</small>` : ''}` : '—'],
-            c.is_lcl ? (c.contno ? ['No. container', `<span class="sg-mono">${esc(c.contno)}</span>`] : null) : ['Plat truk', c.nopol ? `<span class="sg-mono">${esc(c.nopol)}</span>` : '—'],
+            c.is_lcl ? (c.contno ? ['No. container', `<span class="sg-mono">${esc(c.contno)}</span>`] : null) : ['Pelat truk', c.nopol ? `<span class="sg-mono">${esc(c.nopol)}</span>` : '—'],
             ['Seal', c.noseal ? `<span class="sg-mono">${esc(c.noseal)}</span>` : '—'],
             ['Vessel', esc(c.vessel || '—')],
             ['ETD', c.etd ? fmtDay(c.etd) : '—'],
@@ -301,6 +329,7 @@
                 </div>
                 ${stText(c.status)}
             </header>
+            ${summaryHtml(c)}
             <table class="cal-kv"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${k}</th><td>${v}</td></tr>`).join('')}</tbody></table>
             <a class="cal-entry__open" href="${esc(c.url)}"${LINK_ATTR}>${OPEN_LABEL(c)} ${ICON.next}</a>
         </article>`;

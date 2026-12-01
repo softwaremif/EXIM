@@ -13,24 +13,34 @@ class StuffingCompleteReminder extends Mailable
     /** @var object user PIC (login, email) */
     public $pic;
 
-    /** @var array daftar shipment stuffing 100% & status Confirm */
+    /** @var array daftar shipment stuffing 100% & status Cont Leave (belum Set Complete Shipment) */
     public $shipments;
+
+    /** @var array daftar shipment ECA H-1 / hari H / lewat yang no. container / pelat truk belum diisi */
+    public $pending;
 
     /** @var string|null alamat asli kalau email dialihkan (mode uji) */
     public $originalTo;
 
-    public function __construct($pic, array $shipments, ?string $originalTo = null)
+    public function __construct($pic, array $shipments, ?string $originalTo = null, array $pending = [])
     {
         $this->pic = $pic;
         $this->shipments = $shipments;
         $this->originalTo = $originalTo;
+        $this->pending = $pending;
     }
 
     public function build()
     {
-        $count = count($this->shipments);
+        $parts = [];
+        if ($this->pending) {
+            $parts[] = count($this->pending) . ' SP data container belum lengkap';
+        }
+        if ($this->shipments) {
+            $parts[] = count($this->shipments) . ' SP Cont Leave belum Set Complete';
+        }
 
-        return $this->subject("[EXIM] {$count} shipment stuffing 100% - status masih Confirm")
+        return $this->subject('[EXIM] ' . implode(' · ', $parts))
             ->view('emails.stuffing-complete');
     }
 }

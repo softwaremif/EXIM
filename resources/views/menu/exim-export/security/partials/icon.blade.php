@@ -2,10 +2,12 @@
 <svg class="sg-icon {{ $class ?? '' }}" viewBox="0 0 24 24" aria-hidden="true">
 @switch($name)
     @case('back')<path d="M15 18l-6-6 6-6"/>@break
+    @case('wifi')<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>@break
     @case('next')<path d="M9 6l6 6-6 6"/>@break
     @case('play')<path d="M8 5v14l11-7z"/>@break
     @case('sound')<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>@break
     @case('mute')<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/>@break
+    @case('pin')<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>@break
     @case('search')<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>@break
     @case('camera')<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>@break
     @case('video')<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>@break

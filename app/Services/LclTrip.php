@@ -18,14 +18,17 @@ class LclTrip
 
     public static function ready(): bool
     {
-        return self::$ready ?? (self::$ready = Schema::hasColumn('cont', GateController::TRIP_COLUMN));
+        return self::$ready ?? (self::$ready = \Illuminate\Support\Facades\Cache::remember('gate:trip-column', 600,
+            fn() => Schema::hasColumn('cont', GateController::TRIP_COLUMN)));
     }
 
     // kolom data truk yang disalin dari SP induk ke SP anggota (gate_transporter per SP, lihat sync)
     public static function truckColumns(): array
     {
         $cols = array_diff(array_merge(['actcontdate'], GateController::GATE_COLUMNS, GateController::EDIT_COLUMNS,
-            [GateController::SIGN_COLUMN, GateController::OUT_MEDIA_COLUMN, GateController::IN_GUARDS_COLUMN], GateController::STUFF_COLUMNS),
+            [GateController::SIGN_COLUMN, GateController::OUT_MEDIA_COLUMN, GateController::IN_GUARDS_COLUMN,
+                GateController::OUT_GUARDS_COLUMN, GateController::ARRIVE_COLUMN, GateController::ARRIVE_GUARD_COLUMN,
+                GateController::ARRIVE_MIF_COLUMN], GateController::STUFF_COLUMNS),
             ['gate_transporter']);
         return array_values(array_intersect($cols, Schema::getColumnListing('cont')));
     }
@@ -54,6 +57,11 @@ class LclTrip
         foreach (array_intersect(GateController::TRIP_EARLIEST, $cols) as $c) {
             $data[$c] = $leader->{$c} ?: $rows->pluck($c)->filter()->min();
         }
+        // lokasi (cont.mif_tiba) dipilih EXIM per SP: induk belum diisi -> pakai pilihan SP anggota
+        if (in_array(GateController::ARRIVE_MIF_COLUMN, $cols, true)) {
+            $data[GateController::ARRIVE_MIF_COLUMN] = $leader->{GateController::ARRIVE_MIF_COLUMN}
+                ?: $rows->pluck(GateController::ARRIVE_MIF_COLUMN)->filter()->first();
+        }
         DB::table('cont')->where($col, (int) $leaderPk)->update($data);
 
         if (!empty($leader->gate_transporter)) {
@@ -81,7 +89,7 @@ class LclTrip
     // security sudah mulai mengisi truk ini (draft / foto / tiba)
     public static function hasGateData($cont): bool
     {
-        return !empty($cont->actcontdate) || !empty($cont->gate_draft_at) || !empty($cont->gate_foto_id)
+        return !empty($cont->actcontdate) || !empty($cont->gate_draft_at) || !empty($cont->{GateController::ARRIVE_COLUMN} ?? null) || !empty($cont->gate_foto_id)
             || !empty($cont->gate_foto_cont) || !empty($cont->gate_video);
     }
 

@@ -128,7 +128,16 @@ Route::middleware(['check'])->group(function () {
     Route::get('/security/gate/calendar/data', [GateCalendarController::class, 'data'])->name('security.gate.calendar.data');
     // loading dock: papan dock per MIF (ikon di header security gate)
     Route::get('/security/gate/dock', [GateDoorController::class, 'board'])->name('security.gate.dock');
+    // nama pintu (diisi security di halaman Pintu)
+    Route::post('/security/gate/dock/name', [GateDoorController::class, 'renameDoor'])->name('security.gate.dock.name');
+    // tes koneksi perangkat security ke server (sebelum route /security/gate/{contpk}/... supaya tidak tertangkap {contpk})
+    Route::get('/security/gate/net-test/ping', [GateController::class, 'netPing'])->name('security.gate.net.ping');
+    Route::post('/security/gate/net-test/upload', [GateController::class, 'netUpload'])->name('security.gate.net.upload');
+    Route::get('/security/gate/net-test/download', [GateController::class, 'netDownload'])->name('security.gate.net.download');
+    Route::post('/security/gate/net-test/result', [GateController::class, 'netResult'])->name('security.gate.net.result');
     Route::post('/security/gate/{contpk}/draft', [GateController::class, 'draft'])->name('security.gate.draft');
+    // catat jam tiba aktual lebih awal (sebelum data kedatangan lengkap)
+    Route::post('/security/gate/{contpk}/arrive', [GateController::class, 'arrive'])->name('security.gate.arrive');
     Route::post('/security/gate/{contpk}/upload', [GateController::class, 'upload'])->name('security.gate.upload');
     // baca SIM dari foto identitas driver (OCR) -> usulan nama / no. SIM / masa berlaku di form Gate In
     Route::post('/security/gate/{contpk}/ocr-sim', [GateController::class, 'ocrSim'])->name('security.gate.ocr-sim');
@@ -141,6 +150,8 @@ Route::middleware(['check'])->group(function () {
     Route::post('/security/gate/{contpk}/door', [GateDoorController::class, 'activate'])->name('security.gate.door.activate');
     Route::post('/security/gate/{contpk}/door/move', [GateDoorController::class, 'move'])->name('security.gate.door.move');
     Route::post('/security/gate/{contpk}/door/cancel', [GateDoorController::class, 'cancel'])->name('security.gate.door.cancel');
+    // terima kedatangan pindahan MIF (security MIF tujuan)
+    Route::post('/security/gate/{contpk}/door/receive', [GateDoorController::class, 'receive'])->name('security.gate.door.receive');
     // selesai muat: truk meninggalkan pintu (pintu kosong), masih di pabrik menunggu gate out
     Route::post('/security/gate/{contpk}/door/finish', [GateDoorController::class, 'finish'])->name('security.gate.door.finish');
     // keluar cepat dari halaman Pintu: pilih jam keluar (dicek urutannya) lalu langsung simpan, tanpa data gate out

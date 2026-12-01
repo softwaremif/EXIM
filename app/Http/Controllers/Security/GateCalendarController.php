@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Security;
 
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Session;
 
 /**
@@ -64,12 +65,17 @@ class GateCalendarController extends GateController
             ->get();
 
         $embed = $this->embedExim($request);
-        $containers = $rows->map(function ($c) use ($ready, $embed) {
-            // decorate tanpa foto/checklist (ringan); status "belum lengkap" dihitung ulang dari gate_draft_at
-            $c = $this->decorate($c, false);
+        // data lengkap seperti card daftar: tahap proses & persentase isian (GateController::stages) + progress stuffing
+        $decorated = $rows->map(fn($c) => $this->decorate($c, $ready));
+        $this->attachStuffProgress($decorated);
+        $doors = $this->doorsReady()
+            ? DB::table(self::STUFFING_TABLE)->where('aktif', 1)->whereIn('contpk', $decorated->pluck('contpk'))->get()->keyBy('contpk')
+            : collect();
+        $containers = $decorated->map(function ($c) use ($ready, $embed, $doors) {
             if (in_array($c->status, ['late', 'today', 'upcoming'], true) && $ready && !empty($c->gate_draft_at)) {
                 $c->status = 'incomplete';
             }
+            $c->door = $doors->get($c->contpk);
 
             $arriveDiff = $c->arrived_at && $c->eta
                 ? $c->eta->diffInDays($c->arrived_at->copy()->startOfDay(), false)
@@ -100,6 +106,10 @@ class GateCalendarController extends GateController
                 'etd'       => !empty($c->etdvess) ? Carbon::parse($c->etdvess)->toDateString() : null,
                 'diff'      => $arriveDiff,
                 'status'    => $c->status,
+                // ringkasan card: [label, state, info, pct, belum diisi]
+                'stages'    => self::stages($c),
+                'stuff'     => $c->stuff ? ['done' => $c->stuff->done, 'scanned' => $c->stuff->scanned, 'total' => $c->stuff->total,
+                    'pct' => $c->stuff->pct, 'mifs' => collect($c->stuff->mifs)->map(fn($m, $k) => ['mif' => (string) $k, 'done' => $m->done, 'total' => $m->total])->values()] : null,
                 // dari EXIM: ke Detail Shipment; dari security: ke data gate container
                 'url'       => $embed ? route('shipplan.detail_ship', $c->exportpk) : route('security.gate.index', ['cont' => $c->contpk]),
             ];
