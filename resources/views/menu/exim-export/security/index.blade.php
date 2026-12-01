@@ -1555,7 +1555,9 @@
         return ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm']
             .find(t => MediaRecorder.isTypeSupported(t)) || '';
     }
-    function compressVideo(file, host, onProgress) {
+    // onData(part): potongan hasil kompres tiap detik (untuk diunggah sambil jalan, uploadMedia); kalau dipakai,
+    // hasil kompres selalu dikembalikan (tidak dibandingkan ukurannya) karena sebagian sudah terkirim
+    function compressVideo(file, host, onProgress, onData) {
         const mime = recorderMime();
         if (!mime) return Promise.resolve(file);
         return new Promise(resolve => {
@@ -1572,7 +1574,7 @@
                 v.pause();
                 v.remove();
                 URL.revokeObjectURL(url);
-                resolve(blob && blob.size > 0 && blob.size < file.size * 0.9 ? blob : file);
+                resolve(blob && blob.size > 0 && (onData || blob.size < file.size * 0.9) ? blob : file);
             };
             const abort = () => {
                 if (rec && rec.state !== 'inactive') { rec.onstop = null; rec.stop(); }
@@ -1604,7 +1606,11 @@
                 } catch (e) {
                     return abort();
                 }
-                rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+                rec.ondataavailable = e => {
+                    if (!e.data || !e.data.size) return;
+                    chunks.push(e.data);
+                    if (onData) onData(e.data);
+                };
                 rec.onstop = () => finish(new Blob(chunks, { type: mime.split(';')[0] }));
                 rec.onerror = abort;
                 v.onended = () => { ctx.drawImage(v, 0, 0, canvas.width, canvas.height); rec.stop(); };
@@ -1624,28 +1630,105 @@
         });
     }
 
-    // foto -> kompres; video -> cek durasi lalu kompres. Mengembalikan blob yang siap diunggah.
-    async function prepareMedia(file, isVideo, maxSec, tile, hint) {
-        if (!isVideo) return compressImage(file);
+    /**
+     * Ambil foto / video -> unggah. Foto: kompres lalu unggah. Video: kompres di perangkat SAMBIL mengunggah potongan
+     * hasilnya (streamUploader), jadi selesai kompres = hampir selesai upload. Video yang tidak perlu / tidak bisa
+     * dikompres (sudah kecil, browser tidak mendukung, layar ditinggal) diunggah apa adanya. Mengembalikan respons server.
+     */
+    async function uploadMedia(url, chunkSize, kind, file, { video = false, maxSec = 60, tile, hint, extra = null }) {
+        const bar = tile.querySelector('.sg-progress');
+        const fill = bar.firstElementChild;
+        const show = (p, text) => {
+            tile.classList.add('is-uploading');
+            tile.classList.remove('is-done');
+            bar.hidden = false;
+            fill.style.width = Math.round(p * 100) + '%';
+            hint.textContent = text;
+        };
+        const plain = blob => uploadChunked(url, chunkSize, kind, blob, p => show(p, `Mengunggah · ${Math.round(p * 100)}%`), extra);
+        if (!video) {
+            return plain(await compressImage(file));
+        }
         const dur = await videoDuration(file);
         if (dur > maxSec + 5) {
             throw new Error(maxSec >= 60 && maxSec % 60 === 0
                 ? `Video maksimal ${maxSec / 60} menit. Rekam ulang lebih singkat.`
                 : `Video maksimal ${maxSec} detik. Rekam ulang lebih singkat.`);
         }
-        tile.classList.add('is-uploading');
-        const bar = tile.querySelector('.sg-progress');
-        const fill = bar.firstElementChild;
-        bar.hidden = false;
-        fill.style.width = '0%';
-        try {
-            return await compressVideo(file, tile, p => {
-                fill.style.width = Math.round(p * 100) + '%';
-                hint.textContent = `Mengompres · ${Math.round(p * 100)}% · jangan tinggalkan layar`;
-            });
-        } finally {
-            hint.textContent = hint.dataset.hint || hint.textContent;
+        const up = streamUploader(url, chunkSize, kind, extra);
+        show(0, 'Menyiapkan video…');
+        const result = await compressVideo(file, tile,
+            p => show(p, `Mengompres & mengunggah · ${Math.round(p * 100)}% · jangan tinggalkan layar`),
+            part => up.push(part));
+        if (result !== file) {
+            show(1, 'Menyelesaikan upload…');
+            const res = await up.finish();
+            saveMediaCopy(kind, result, extra);
+            return res;
         }
+        up.cancel();   // kompres batal di tengah: potongan yang sempat terkirim diabaikan, unggah file asli
+        return plain(file);
+    }
+
+    // satu potongan upload; koneksi putus / server sibuk: dicoba ulang (maks 4x, jeda 1-2-4 dtk), ditolak server (4xx) langsung gagal
+    async function postChunk(url, fd) {
+        for (let attempt = 0; ; attempt++) {
+            try {
+                return await post(url, fd);
+            } catch (err) {
+                if (attempt >= 3 || (err.status >= 400 && err.status < 500)) throw err;
+                await new Promise(r => setTimeout(r, 1000 * 2 ** attempt));
+            }
+        }
+    }
+    const uploadId = () => (Date.now().toString(36) + Math.random().toString(36).slice(2, 12)).replace(/[^a-z0-9]/g, '').slice(0, 24);
+
+    /**
+     * Unggah sambil jalan: potongan video hasil kompres dikumpulkan, setiap sudah sebesar chunkSize langsung dikirim
+     * (berurutan, posisi byte = offset). finish(): kirim sisa + tanda last=1 -> server menutup file.
+     */
+    function streamUploader(url, chunkSize, kind, extra) {
+        const id = uploadId();
+        let parts = [], size = 0, offset = 0, index = 0, failed = null, cancelled = false;
+        let chain = Promise.resolve();
+        const send = (blob, last) => {
+            const fd = new FormData();
+            fd.append('kind', kind);
+            Object.entries(extra || {}).forEach(([k, val]) => fd.append(k, val));
+            fd.append('upload_id', id);
+            fd.append('index', index++);
+            fd.append('offset', offset);
+            if (last) fd.append('last', '1');
+            if (blob.size) fd.append('chunk', blob, 'chunk');
+            offset += blob.size;
+            chain = chain.then(() => (failed || cancelled ? null : postChunk(url, fd)));
+            chain.catch(err => { failed = failed || err; });
+            return chain;
+        };
+        return {
+            push(part) {
+                if (failed || cancelled) return;
+                parts.push(part);
+                size += part.size;
+                // dikirim tepat sebesar chunkSize (batas server per potongan); sisanya ikut potongan berikutnya
+                while (size >= chunkSize) {
+                    const all = new Blob(parts);
+                    send(all.slice(0, chunkSize), false);
+                    const rest = all.slice(chunkSize);
+                    parts = rest.size ? [rest] : [];
+                    size = rest.size;
+                }
+            },
+            async finish() {
+                const blob = new Blob(parts);
+                parts = [];
+                size = 0;
+                const res = await send(blob, true);
+                if (failed) throw failed;
+                return res;
+            },
+            cancel() { cancelled = true; },
+        };
     }
     function videoDuration(file) {
         return new Promise(resolve => {
@@ -1660,7 +1743,7 @@
 
     // ---------- upload bertahap (form gate in & dokumentasi keluar) ----------
     async function uploadChunked(url, chunkSize, kind, blob, onProgress, extra) {
-        const id = (Date.now().toString(36) + Math.random().toString(36).slice(2, 12)).replace(/[^a-z0-9]/g, '').slice(0, 24);
+        const id = uploadId();
         const total = Math.max(1, Math.ceil(blob.size / chunkSize));
         let last;
         for (let i = 0; i < total; i++) {
@@ -1672,16 +1755,7 @@
             fd.append('total', total);
             fd.append('offset', i * chunkSize);
             fd.append('chunk', blob.slice(i * chunkSize, (i + 1) * chunkSize), 'chunk');
-            // koneksi putus / server sibuk: potongan dicoba ulang (maks 4x, jeda 1-2-4 dtk); ditolak server (4xx) langsung gagal
-            for (let attempt = 0; ; attempt++) {
-                try {
-                    last = await post(url, fd);
-                    break;
-                } catch (err) {
-                    if (attempt >= 3 || (err.status >= 400 && err.status < 500)) throw err;
-                    await new Promise(r => setTimeout(r, 1000 * 2 ** attempt));
-                }
-            }
+            last = await postChunk(url, fd);
             onProgress((i + 1) / total);
         }
         saveMediaCopy(kind, blob, extra);
@@ -1765,16 +1839,7 @@
                 const wasDone = tile.classList.contains('is-done');
                 busy.add(tile);
                 try {
-                    const blob = await prepareMedia(file, kind === 'out_video', 60, tile, hint);
-                    tile.classList.add('is-uploading');
-                    tile.classList.remove('is-done');
-                    bar.hidden = false;
-                    const fill = bar.firstElementChild;
-                    fill.style.width = '0%';
-                    const res = await uploadChunked(sec.dataset.uploadUrl, chunk, kind, blob, p => {
-                        fill.style.width = Math.round(p * 100) + '%';
-                        hint.textContent = `Mengunggah · ${Math.round(p * 100)}%`;
-                    });
+                    const res = await uploadMedia(sec.dataset.uploadUrl, chunk, kind, file, { video: kind === 'out_video', maxSec: 60, tile, hint });
                     hint.textContent = hint.dataset.hint;
                     render(res.out);
                 } catch (err) {
@@ -2620,17 +2685,10 @@
             const wasDone = tile.classList.contains('is-done');
             busy.add(tile);
             try {
-                const blob = await prepareMedia(file, kind === 'video', parseInt(tile.dataset.maxSec || '60', 10), tile, hint);
-
-                tile.classList.add('is-uploading');
-                tile.classList.remove('is-done');
-                bar.hidden = false;
-                const fill = bar.firstElementChild;
-                fill.style.width = '0%';
-                const res = await uploadChunked(form.dataset.uploadUrl, chunkSize, kind, blob, p => {
-                    fill.style.width = Math.round(p * 100) + '%';
-                    hint.textContent = `Mengunggah · ${Math.round(p * 100)}%`;
-                }, tile.dataset.slot ? { slot: tile.dataset.slot } : null);
+                const res = await uploadMedia(form.dataset.uploadUrl, chunkSize, kind, file, {
+                    video: kind === 'video', maxSec: parseInt(tile.dataset.maxSec || '60', 10), tile, hint,
+                    extra: tile.dataset.slot ? { slot: tile.dataset.slot } : null,
+                });
                 hint.textContent = hint.dataset.hint;
                 renderMedia(res);
             } catch (err) {

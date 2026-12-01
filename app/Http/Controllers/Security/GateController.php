@@ -1090,17 +1090,20 @@ class GateController extends Controller
             'slot'      => 'required_if:kind,cont|nullable|in:' . implode(',', array_keys(self::CONT_PHOTO_SLOTS)),
             'upload_id' => 'required|regex:/^[a-z0-9]{12,40}$/',
             'index'     => 'required|integer|min:0',
-            'total'     => 'required|integer|min:1|max:' . (int) ceil(self::MAX_VIDEO_BYTES / (256 * 1024)),
+            // total diketahui (upload biasa), atau tanpa total & last=1 di potongan penutup (video diunggah sambil dikompres)
+            'total'     => 'nullable|integer|min:1|max:' . (int) ceil(self::MAX_VIDEO_BYTES / (256 * 1024)),
+            'last'      => 'nullable|boolean',
             'offset'    => 'nullable|integer|min:0|max:' . self::MAX_VIDEO_BYTES,
-            'chunk'     => 'required|file|max:' . (int) (self::chunkSize() / 1024 + 64),
+            'chunk'     => 'required_unless:last,1|nullable|file|max:' . (int) (self::chunkSize() / 1024 + 64),
         ]);
+        $isLast = !empty($v['last']) || (!empty($v['total']) && (int) $v['index'] + 1 >= (int) $v['total']);
 
         $kind = $v['kind'];
         $isOut = Str::startsWith($kind, 'out_');
         $isVideo = in_array($kind, ['video', 'out_video'], true);
         if ($isOut) {
             $this->checkOutMediaAllowed($cont);
-            if (empty($cont->gate_out_at)) {
+            if (empty($cont->gate_out_at) && (int) $v['index'] === 0) {   // cukup dicek di potongan pertama
                 $this->ensureProcessable($cont);
             }
             if (!$isVideo && (int) $v['index'] === 0 && count($this->outMedia($cont)[$kind]) >= self::MAX_OUT_PHOTOS) {
@@ -1125,9 +1128,11 @@ class GateController extends Controller
         flock($fh, LOCK_EX);
         ftruncate($fh, $offset);
         fseek($fh, $offset);
-        $in = fopen($request->file('chunk')->getRealPath(), 'rb');
-        stream_copy_to_stream($in, $fh);
-        fclose($in);
+        if ($request->hasFile('chunk')) {   // potongan penutup video (last=1) boleh kosong
+            $in = fopen($request->file('chunk')->getRealPath(), 'rb');
+            stream_copy_to_stream($in, $fh);
+            fclose($in);
+        }
         fflush($fh);
         flock($fh, LOCK_UN);
         fclose($fh);
@@ -1139,7 +1144,7 @@ class GateController extends Controller
             return response()->json(['success' => false, 'message' => 'Ukuran file melebihi ' . round($limit / 1048576) . ' MB.'], 422);
         }
 
-        if ((int) $v['index'] + 1 < (int) $v['total']) {
+        if (!$isLast) {
             return response()->json(['success' => true, 'done' => false]);
         }
 
