@@ -57,4 +57,89 @@ class StuffingProgress
             ]];
         });
     }
+
+    /**
+     * Perbandingan carton plan finishing vs di-load EXIM per shipment & per PO (kolom CARTON di list shipment plan).
+     *  - plan    = carton packing list PO di shipment ini (poexport POno + OP) yang belum di-load ke shipment lain,
+     *              ditambah yang sudah di-load ke shipment ini (pack.contpk kosong, atau pack.exportpk = shipment ini)
+     *  - loaded  = carton yang sudah di-load EXIM ke container shipment ini (pack.exportpk = shipment, contpk terisi)
+     *  - stuffed = dari yang di-load, sudah di-scan masuk container (status 6 / 7)
+     *  - remaining = plan yang belum di-load; outside = di-load tapi bukan carton PO shipment ini (di luar plan)
+     * 1 carton fisik dihitung 1x (kunci sama dengan forExports); di rincian per PO carton Mix lintas PO ikut
+     * terhitung di tiap PO-nya.
+     *
+     * @return \Illuminate\Support\Collection exportpk => ['plan', 'loaded', 'stuffed', 'remaining', 'outside', 'pos' => [poexportpk => [plan, loaded, stuffed]]]
+     */
+    public static function planForExports($exportpks)
+    {
+        $exportpks = collect($exportpks)->map(fn($v) => (int) $v)->filter()->unique()->values();
+        if ($exportpks->isEmpty()) {
+            return collect();
+        }
+        $key = fn($po, $op) => mb_strtolower(trim((string) $po)) . '|' . mb_strtolower(trim((string) $op));
+        $pos = DB::table('poexport')->whereIn('exportpk', $exportpks->all())->get(['poexportpk', 'exportpk', 'POno', 'OP']);
+        $empty = ['plan' => 0, 'loaded' => 0, 'stuffed' => 0, 'remaining' => 0, 'outside' => 0, 'pos' => []];
+
+        $packs = DB::connection('mysql_andon')
+            ->table('pack')
+            ->leftJoin('po', 'po.popk', '=', 'pack.popk')
+            ->whereIn('pack.POno', $pos->pluck('POno')->filter()->unique()->values()->all() ?: [''])
+            ->whereIn('pack.OP', $pos->pluck('OP')->filter()->unique()->values()->all() ?: [''])
+            ->where(fn($q) => $q->whereNull('pack.contpk')->orWhere('pack.contpk', 0)->orWhereIn('pack.exportpk', $exportpks->all()))
+            ->selectRaw("DISTINCT pack.POno, pack.OP, pack.exportpk, (pack.contpk IS NOT NULL AND pack.contpk <> 0) AS in_cont,
+                (pack.status IN (6, 7)) AS stuffed,
+                COALESCE(
+                    CONCAT('B', NULLIF(pack.bundlepk, 0)),
+                    CONCAT('M', NULLIF(pack.mixno, '')),
+                    CONCAT('S', IFNULL(pack.carton, ''), '|', IFNULL(pack.POno, ''), '|', IFNULL(pack.OP, ''), '|',
+                        IFNULL(po.poref, ''), '|', IFNULL(NULLIF(pack.part, 0), ''))
+                ) AS ctn_key")
+            ->get()
+            ->groupBy(fn($r) => $key($r->POno, $r->OP));
+
+        // semua carton yang sudah di-load ke container shipment ini (termasuk dari PO di luar shipment = di luar plan)
+        $loadedByExport = DB::connection('mysql_andon')
+            ->table('pack')
+            ->leftJoin('po', 'po.popk', '=', 'pack.popk')
+            ->whereIn('pack.exportpk', $exportpks->all())
+            ->whereNotNull('pack.contpk')->where('pack.contpk', '<>', 0)
+            ->selectRaw("DISTINCT pack.exportpk, (pack.status IN (6, 7)) AS stuffed,
+                COALESCE(
+                    CONCAT('B', NULLIF(pack.bundlepk, 0)),
+                    CONCAT('M', NULLIF(pack.mixno, '')),
+                    CONCAT('S', IFNULL(pack.carton, ''), '|', IFNULL(pack.POno, ''), '|', IFNULL(pack.OP, ''), '|',
+                        IFNULL(po.poref, ''), '|', IFNULL(NULLIF(pack.part, 0), ''))
+                ) AS ctn_key")
+            ->get()
+            ->groupBy('exportpk');
+
+        return $exportpks->mapWithKeys(function ($exportpk) use ($pos, $packs, $key, $empty, $loadedByExport) {
+            $mine = $pos->where('exportpk', $exportpk);
+            $loadedRows = $loadedByExport->get($exportpk, collect());
+            $loadedKeys = $loadedRows->pluck('ctn_key')->unique();
+            $all = collect();
+            $perPo = [];
+            foreach ($mine as $p) {
+                // milik shipment ini: belum di-load ke container mana pun, atau di-load ke shipment ini
+                $rows = $packs->get($key($p->POno, $p->OP), collect())
+                    ->filter(fn($r) => !$r->in_cont || (int) $r->exportpk === (int) $exportpk);
+                $loaded = $rows->filter(fn($r) => $r->in_cont);
+                $perPo[$p->poexportpk] = [
+                    'plan'    => $rows->pluck('ctn_key')->unique()->count(),
+                    'loaded'  => $loaded->pluck('ctn_key')->unique()->count(),
+                    'stuffed' => $loaded->where('stuffed', 1)->pluck('ctn_key')->unique()->count(),
+                ];
+                $all = $all->merge($rows);
+            }
+            $planKeys = $all->pluck('ctn_key')->unique();
+            return [$exportpk => [
+                'plan'      => $planKeys->count(),
+                'loaded'    => $loadedKeys->count(),
+                'stuffed'   => $loadedRows->where('stuffed', 1)->pluck('ctn_key')->unique()->count(),
+                'remaining' => $planKeys->diff($loadedKeys)->count(),   // plan yang belum di-load
+                'outside'   => $loadedKeys->diff($planKeys)->count(),   // di-load tapi bukan dari PO shipment ini
+                'pos'       => $perPo,
+            ]];
+        });
+    }
 }

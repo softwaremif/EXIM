@@ -857,6 +857,88 @@
             color: #98A2B3;
         }
 
+        /* kolom CARTON: plan finishing -> di-load EXIM -> stuffing (formatStuffing) */
+        .sp-ctn { min-width: 0; max-width: 100%; }
+        .sp-ctn-head { font-size: .8rem; color: #667085; overflow-wrap: anywhere; }
+        .sp-ctn-head b { font-size: .95rem; color: #101828; }
+        .sp-ctn-head span { font-size: .72rem; color: #98A2B3; }
+        .sp-ctn-track { display: flex; height: 6px; margin: 4px 0; border-radius: 999px; background: #EAECF0; overflow: hidden; }
+        .sp-ctn-track i { display: block; height: 100%; }
+        .sp-ctn-track .is-stuff { background: #12A150; }
+        .sp-ctn-track .is-load { background: #2F6FED; opacity: .55; }
+        .sp-ctn-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: .72rem; color: #98A2B3; }
+        .sp-ctn-chip { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; padding: 0 7px; border-radius: 999px; font-weight: 700; white-space: normal; line-height: 1.35; }
+        /* sel kolom CARTON: isi boleh turun baris (bawaan easyui nowrap + overflow hidden memotong chip) */
+        .sp-grid-wrap td[field="ctn_loaded"] .datagrid-cell { white-space: normal !important; text-overflow: clip !important; padding-right: 14px !important; box-sizing: border-box; }
+        .sp-ctn-chip.is-warn { background: #FFF4E5; color: #B54708; }
+        .sp-ctn-chip.is-bad { background: #FEF3F2; color: #B42318; }
+        .sp-ctn-done .sp-ctn-head b { color: #12A150; }
+        .sp-ctn-left { font-weight: 700; color: #B54708; }
+        .sp-ctn-loadbtn { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 6px; background: #2F6FED; color: #fff !important; font-size: .72rem; font-weight: 600; text-decoration: none; }
+        .sp-ctn-loadbtn:hover { background: #1F57C3; }
+        /* rincian PO: 12 kolom -> tabel punya lebar minimum, OP / Style tidak tergencet; geser ke samping kalau sempit */
+        .sp-grid-wrap .sp-po-detail { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .sp-grid-wrap .sp-po-table { min-width: 1080px; }
+        .sp-grid-wrap .sp-po-table th:nth-child(3), .sp-grid-wrap .sp-po-table td:nth-child(3) { min-width: 240px; }
+
+        /* ===== list shipment plan responsif: <= 1199px tiap baris jadi card berlabel, <= 575px dua kolom ===== */
+        @media (max-width: 1199.98px) {
+            .sp-grid-wrap .datagrid-header { display: none !important; }
+            /* easyui memasang view2 absolute dengan tinggi hasil hitung tabel lebar: dibuat static & auto supaya
+               wadah ikut tinggi card (pager tidak menimpa card) */
+            .sp-grid-wrap .datagrid-wrap, .sp-grid-wrap .datagrid-view, .sp-grid-wrap .datagrid-view2, .sp-grid-wrap .datagrid-body {
+                position: static !important; width: 100% !important; height: auto !important; overflow: visible !important;
+            }
+            .sp-grid-wrap .datagrid-view1 { display: none !important; }
+            .sp-grid-wrap .datagrid-body .datagrid-btable { display: block; width: 100% !important; border-spacing: 0; }
+            .sp-grid-wrap .datagrid-body .datagrid-btable > tbody { display: block; }
+            .sp-grid-wrap .datagrid-body tr.datagrid-row {
+                position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px 18px;
+                margin: 0 0 10px; padding: 12px 52px 12px 56px; height: auto !important;
+                background: #fff; border: 1px solid #EAECF0; border-radius: 14px;
+            }
+            .sp-grid-wrap .datagrid-body tr.datagrid-row > td,
+            .sp-grid-wrap .datagrid-body tr.datagrid-row:hover > td,
+            .sp-grid-wrap .datagrid-body tr.datagrid-row.sp-row-open > td {
+                display: block; height: auto !important; background: transparent !important; border: 0 !important; border-radius: 0 !important;
+            }
+            .sp-grid-wrap .datagrid-body tr.datagrid-row .datagrid-cell {
+                width: auto !important; height: auto !important; padding: 0 !important; white-space: normal !important; text-align: left !important;
+            }
+            .sp-grid-wrap .datagrid-body tr.datagrid-row:hover { border-color: #C7D7FE; background: #FAFBFF; }
+            .sp-grid-wrap .datagrid-body tr.datagrid-row.sp-row-open {
+                margin-bottom: 0; border-color: #A4BCFD; border-radius: 14px 14px 0 0; background: #F5F8FF;
+            }
+            .sp-grid-wrap td[field="_expander"] { position: absolute; left: 14px; top: 12px; }
+            .sp-grid-wrap td[field="action"] { position: absolute; right: 6px; top: 8px; }
+            .sp-grid-wrap td[field="ordno"], .sp-grid-wrap td[field="ctn_loaded"] { grid-column: 1 / -1; }
+            /* label kecil di atas nilai (pengganti header kolom) */
+            .sp-grid-wrap tr.datagrid-row td .datagrid-cell::before {
+                display: block; margin-bottom: 1px; font-size: .64rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #98A2B3;
+            }
+            .sp-grid-wrap td[field="idship"] .datagrid-cell::before { content: "ID Shipplan / PIC"; }
+            .sp-grid-wrap td[field="contdate"] .datagrid-cell::before { content: "ECA"; }
+            .sp-grid-wrap td[field="exdate"] .datagrid-cell::before { content: "Ex-Factory deadline"; }
+            .sp-grid-wrap td[field="closetime"] .datagrid-cell::before { content: "Closing due"; }
+            .sp-grid-wrap td[field="qty"] .datagrid-cell::before { content: "Qty (pcs)"; }
+            .sp-grid-wrap td[field="type"] .datagrid-cell::before { content: "Container type"; }
+            .sp-grid-wrap td[field="vassal"] .datagrid-cell::before { content: "Shipment method"; }
+            .sp-grid-wrap td[field="mif"] .datagrid-cell::before { content: "Factory"; }
+            .sp-grid-wrap td[field="ctn_loaded"] .datagrid-cell::before { content: "Carton (plan · di-load · stuffing)"; }
+            .sp-grid-wrap td[field="status"] .datagrid-cell::before { content: "Status"; }
+            /* panel rincian PO menempel di bawah card; tabel PO bisa digeser ke samping */
+            .sp-grid-wrap .datagrid-body .datagrid-btable > tbody > tr:not(.datagrid-row),
+            .sp-grid-wrap .datagrid-body .datagrid-btable > tbody > tr:not(.datagrid-row) > td { display: block; width: 100% !important; height: auto !important; }
+            .sp-grid-wrap .datagrid-row-detail { height: auto !important; }
+            .sp-grid-wrap .sp-po-detail { margin: 0 0 10px; padding: 8px 10px 12px; }
+            .sp-grid-wrap .sp-po-detail::before { display: none; }
+            .sp-ctn { min-width: 0; }
+        }
+        @media (max-width: 575.98px) {
+            .sp-grid-wrap .datagrid-body tr.datagrid-row { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 46px 12px 12px; }
+            .sp-grid-wrap td[field="_expander"] { left: 12px; top: 10px; }
+        }
+
         .sp-cell-num-sub {
             font-size: .68rem;
             color: #98A2B3;
@@ -2952,8 +3034,15 @@
                 const allChecked = selectable.length > 0 &&
                     selectable.every(p => checkedPos.has(String(p.poexportpk)));
 
-                const body = pos.map((p, i) => {
+                // urutan tampil: PO yang masih punya carton belum di-load paling atas (data-i tetap indeks asli)
+                const order = pos.map((p, i) => i).sort((a, b) =>
+                    (Number(pos[b].ctn_plan || 0) - Number(pos[b].ctn_load || 0)) - (Number(pos[a].ctn_plan || 0) - Number(pos[a].ctn_load || 0)));
+                const fmtN = n => Number(n || 0).toLocaleString('en-US');
+                const loadUrl = @json(route('shipplan.detail_ship', '__EXP__')).replace('__EXP__', parentRow.exportpk);
+                const body = order.map(i => {
+                    const p = pos[i];
                     const disabled = isRowCancelled(p);
+                    const left = Math.max(0, Number(p.ctn_plan || 0) - Number(p.ctn_load || 0));
                     const checked = checkedPos.has(String(p.poexportpk));
                     return `
                         <tr class="${disabled ? 'sp-po-row-disabled' : ''}">
@@ -2969,6 +3058,12 @@
                             <td class="text-center"><span class="sp-cell-mono">${p.invs ? escapeHtml(p.invs) : '-'}</span></td>
                             <td class="text-center"><span class="sp-cell-mono">${p.pebno ? escapeHtml(p.pebno) : '-'}</span></td>
                             <td class="text-center">${escapeHtml(p.mif || '-')}</td>
+                            <td class="text-center sp-cell-mono">${fmtN(p.ctn_plan)}</td>
+                            <td class="text-center sp-cell-mono">${fmtN(p.ctn_load)}</td>
+                            <td class="text-center sp-cell-mono">${fmtN(p.ctn_stuffed)}</td>
+                            <td class="text-center">${left > 0
+                                ? `<span class="sp-ctn-left">${fmtN(left)}</span> <a class="sp-ctn-loadbtn" href="${loadUrl}" onclick="event.stopPropagation()" title="Buka detail shipment untuk load carton">Load</a>`
+                                : '<span class="sp-date-empty">–</span>'}</td>
                         </tr>
                     `;
                 }).join('');
@@ -2990,9 +3085,13 @@
                                     <th style="width:150px" class="text-center">INV No</th>
                                     <th style="width:150px" class="text-center">PEB No</th>
                                     <th style="width:110px" class="text-center">Factory</th>
+                                    <th style="width:80px" class="text-center" title="Carton packing list finishing">Plan</th>
+                                    <th style="width:80px" class="text-center" title="Sudah dimasukkan EXIM ke truk / container">Di-load</th>
+                                    <th style="width:80px" class="text-center" title="Sudah di-scan masuk container">Stuffing</th>
+                                    <th style="width:140px" class="text-center">Belum di-load</th>
                                 </tr>
                             </thead>
-                            <tbody>${body || '<tr><td colspan="8" class="text-center text-muted">Tidak ada PO</td></tr>'}</tbody>
+                            <tbody>${body || '<tr><td colspan="12" class="text-center text-muted">Tidak ada PO</td></tr>'}</tbody>
                         </table>
                     </div>
                 `;
@@ -3064,26 +3163,32 @@
                 `;
             }
 
-            // progres carton yang sudah masuk container dalam 1 shipment plan
+            // kolom CARTON: plan finishing -> di-load EXIM -> stuffing (StuffingProgress::planForExports)
+            // bar bertingkat: hijau = stuffing, biru = di-load belum stuffing, abu = plan belum di-load
             function formatStuffing(v, row) {
-                const total = Number(row.ctn_total || 0);
-                const loaded = Number(row.ctn_loaded || 0);
-
-                if (total === 0) {
-                    return `<span class="sp-cell-date sp-date-empty">Belum ada carton</span>`;
-                }
-
-                const pct = Math.min(100, Math.floor((loaded / total) * 100));
-                const level = pct >= 100 ? 'done' : (pct > 0 ? 'progress' : 'empty');
+                const plan = Number(row.ctn_plan || 0);
+                const load = Number(row.ctn_total || 0);
+                const stuffed = Number(row.ctn_loaded || 0);
+                const remaining = Number(row.ctn_remaining || 0);
+                const outside = Number(row.ctn_outside || 0);
                 const fmt = n => n.toLocaleString('en-US');
 
+                if (plan === 0 && load === 0) {
+                    return `<span class="sp-cell-date sp-date-empty">Belum ada carton</span>`;
+                }
+                const base = Math.max(plan, load, 1);
+                const pctStuff = stuffed / base * 100;
+                const pctLoad = Math.max(0, load - stuffed) / base * 100;
+                const stuffPct = load ? Math.floor(stuffed / load * 100) : 0;
+                const level = remaining === 0 && load > 0 ? (stuffed >= load ? 'done' : 'loaded') : 'pending';
+                const chips = (remaining > 0 ? `<span class="sp-ctn-chip is-warn"><i class="bi bi-exclamation-triangle"></i> ${fmt(remaining)} belum di-load</span>` : '')
+                    + (outside > 0 ? `<span class="sp-ctn-chip is-bad" title="Di-load dari PO yang tidak ada di shipment ini"><i class="bi bi-x-octagon"></i> ${fmt(outside)} di luar plan</span>` : '');
+
                 return `
-                    <div class="sp-stuffing sp-stuffing-${level}">
-                        <div class="sp-stuffing-head">
-                            <span class="sp-stuffing-pct">${pct}%</span>
-                            <span class="sp-stuffing-count">${fmt(loaded)} / ${fmt(total)} ctn</span>
-                        </div>
-                        <div class="sp-stuffing-track"><div class="sp-stuffing-fill" style="width:${pct}%"></div></div>
+                    <div class="sp-ctn sp-ctn-${level}" title="Plan ${fmt(plan)} · di-load ${fmt(load)} · stuffing ${fmt(stuffed)}">
+                        <div class="sp-ctn-head"><b>${fmt(load)}</b> / ${fmt(plan)} <span>di-load</span></div>
+                        <div class="sp-ctn-track"><i class="is-stuff" style="width:${pctStuff}%"></i><i class="is-load" style="width:${pctLoad}%"></i></div>
+                        <div class="sp-ctn-foot">${chips}<span class="sp-ctn-stuff">stuffing ${fmt(stuffed)}${load ? ` (${stuffPct}%)` : ''}</span></div>
                     </div>
                 `;
             }
@@ -3097,7 +3202,8 @@
                     // tersimpan (kembali dari view detail, lihat restoreSpFilters)
                     queryParams: Object.assign({}, window.spRestoredParams || {}, {
                         show_cancel: showCancelParam(),
-                        show_merge: showMergeParam()
+                        show_merge: showMergeParam(),
+                        belum_load: belumLoadParam()
                     }),
                     pageNumber: readSpState().page || 1,
                     // hanya respons request TERAKHIR yang ditampilkan: respons lama yang datang belakangan
@@ -3318,8 +3424,8 @@
                             },
                             {
                                 field: 'ctn_loaded',
-                                title: 'Stuffing',
-                                width: 170,
+                                title: '<span class="sp-th-tip" data-tip="Plan = carton packing list finishing · Di-load = sudah dimasukkan EXIM ke truk / container · Stuffing = sudah di-scan masuk container">Carton</span>',
+                                width: 190,
                                 formatter: formatStuffing,
                             },
                             {
@@ -3559,6 +3665,7 @@
                 $('#dgShipmentPlan').datagrid('load', Object.assign({}, filters, {
                     show_cancel: showCancelParam(),
                     show_merge: showMergeParam(),
+                    belum_load: belumLoadParam(),
                 }));
             };
 
@@ -3672,12 +3779,25 @@
                 } catch (e) {}
                 reloadSpGrid();
             };
+            // checkbox "Belum di-load": hanya shipment yang masih punya carton plan belum di-load EXIM
+            window.belumLoadParam = function() {
+                const cb = document.getElementById('spBelumLoad');
+                return cb && cb.checked ? '1' : '0';
+            };
+            window.onBelumLoadChange = function() {
+                try {
+                    localStorage.setItem('spBelumLoad', belumLoadParam());
+                } catch (e) {}
+                reloadSpGrid();
+            };
             (function() {
                 const cb = document.getElementById('spShowCancel');
                 const mb = document.getElementById('spShowMerge');
+                const lb = document.getElementById('spBelumLoad');
                 try {
                     if (cb) cb.checked = localStorage.getItem('spShowCancel') === '1';
                     if (mb) mb.checked = localStorage.getItem('spShowMerge') === '1';
+                    if (lb) lb.checked = localStorage.getItem('spBelumLoad') === '1';
                 } catch (e) {}
             })();
 
@@ -7825,6 +7945,14 @@
                                 <input type="checkbox" id="spShowMerge" onchange="onShowMergeChange()">
                                 <span class="sp-check__box"><i class="bi bi-check-lg"></i></span>
                                 <span>Tampilkan gabung</span>
+                            </label>
+                        </div>
+                        {{-- hanya shipment yang masih punya carton plan finishing belum di-load EXIM; disimpan per browser (spBelumLoad) --}}
+                        <div class="ps-2">
+                            <label class="sp-check" for="spBelumLoad" title="Shipment yang masih punya carton plan finishing belum di-load ke truk / container">
+                                <input type="checkbox" id="spBelumLoad" onchange="onBelumLoadChange()">
+                                <span class="sp-check__box"><i class="bi bi-check-lg"></i></span>
+                                <span>Belum di-load</span>
                             </label>
                         </div>
                     </div>

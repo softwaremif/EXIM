@@ -1263,7 +1263,20 @@ class GateController extends Controller
     protected function contColumns(): array
     {
         static $cols = null;
-        return $cols ?? ($cols = Cache::remember('gate:cont-columns', 600, fn() => Schema::getColumnListing('cont')));
+        return $cols ?? ($cols = self::cached('gate:cont-columns', fn() => Schema::getColumnListing('cont')));
+    }
+
+    /**
+     * Cache metadata tabel 10 menit. File cache bisa milik user lain (web www-data vs cron / CLI): gagal baca / tulis
+     * -> langsung hitung, tidak menggagalkan request.
+     */
+    public static function cached(string $key, \Closure $fn)
+    {
+        try {
+            return Cache::remember($key, 600, $fn);
+        } catch (\Throwable $e) {
+            return $fn();
+        }
     }
 
     // ukuran potongan upload: 2 MB, atau lebih kecil kalau upload_max_filesize / post_max_size server lebih kecil
@@ -1288,7 +1301,7 @@ class GateController extends Controller
     {
         static $ready = null;
         return $ready ?? ($ready = !array_diff(self::GATE_COLUMNS, $this->contColumns())
-            && Cache::remember('gate:history-table', 600, fn() => Schema::hasTable(self::HISTORY_TABLE)));
+            && self::cached('gate:history-table', fn() => Schema::hasTable(self::HISTORY_TABLE)));
     }
 
     // petugas security saat gate in (kolom gatein_guard, lihat IN_GUARDS_COLUMN)

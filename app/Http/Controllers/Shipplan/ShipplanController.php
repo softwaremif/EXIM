@@ -108,6 +108,13 @@ class ShipplanController extends Controller
             ->whereNotNull('sub.exportpk')
             ->groupBy('sub.exportpk');
 
+        // filter "Belum di-load": masih ada carton plan finishing yang belum di-load EXIM (StuffingProgress::planForExports)
+        if ($request->input('belum_load') === '1') {
+            $keep = StuffingProgress::planForExports((clone $exportQuery)->pluck('exportpk'))
+                ->filter(fn($p) => $p['remaining'] > 0)->keys()->all();
+            $exportQuery->whereIn('sub.exportpk', $keep ?: [0]);
+        }
+
         $total = DB::query()->fromSub(clone $exportQuery, 'exp')->count();
 
         $this->applyExportSort($exportQuery, $request->input('sortlistByDate'), 'sub.exportpk', 'datecreate', 'closetime', 'contdate');
@@ -203,16 +210,28 @@ class ShipplanController extends Controller
         }
     }
 
-    // kolom "Stuffing" di list -- detail perhitungan lihat StuffingProgress
+    // kolom "Carton" di list: plan finishing vs di-load EXIM vs stuffing, per shipment & per PO (StuffingProgress)
+    // ctn_loaded = sudah stuffing, ctn_total = di-load ke container (nama lama dipakai menu aksi / Set Complete)
     private function addStuffingToRows($rows): void
     {
         $progress = StuffingProgress::forExports($rows->pluck('exportpk'));
+        $plan = StuffingProgress::planForExports($rows->pluck('exportpk'));
 
         foreach ($rows as $row) {
             $p = $progress->get((int) $row->exportpk, ['loaded' => 0, 'total' => 0, 'locked' => 0]);
             $row->ctn_loaded = $p['loaded'];
             $row->ctn_total = $p['total'];
             $row->ctn_locked = $p['locked'];
+            $pl = $plan->get((int) $row->exportpk, []);
+            $row->ctn_plan = $pl['plan'] ?? 0;
+            $row->ctn_remaining = $pl['remaining'] ?? 0;
+            $row->ctn_outside = $pl['outside'] ?? 0;
+            foreach ($row->pos ?? [] as $po) {
+                $x = $pl['pos'][$po->poexportpk] ?? ['plan' => 0, 'loaded' => 0, 'stuffed' => 0];
+                $po->ctn_plan = $x['plan'];
+                $po->ctn_load = $x['loaded'];
+                $po->ctn_stuffed = $x['stuffed'];
+            }
         }
     }
 

@@ -18,7 +18,7 @@ class LclTrip
 
     public static function ready(): bool
     {
-        return self::$ready ?? (self::$ready = \Illuminate\Support\Facades\Cache::remember('gate:trip-column', 600,
+        return self::$ready ?? (self::$ready = GateController::cached('gate:trip-column',
             fn() => Schema::hasColumn('cont', GateController::TRIP_COLUMN)));
     }
 
