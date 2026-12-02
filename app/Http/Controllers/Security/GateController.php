@@ -1464,6 +1464,7 @@ class GateController extends Controller
     protected function filters(): array
     {
         return [
+            'all'        => 'Semua container',
             'today'      => 'Hari ini',
             'late'       => 'Terlambat',
             'upcoming'   => 'Akan datang',
@@ -1489,6 +1490,7 @@ class GateController extends Controller
     protected function matchesFilter($c, string $filter): bool
     {
         switch ($filter) {
+            case 'all':        return true;   // semua container di daftar (jendela containerQuery)
             case 'today':      return $c->status === 'today' || ($c->status === 'incomplete' && $c->eta_days === 0);
             case 'late':       return $c->status === 'late' || ($c->status === 'incomplete' && $c->eta_days < 0);
             case 'upcoming':   return $c->status === 'upcoming';
