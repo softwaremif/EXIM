@@ -26,6 +26,17 @@
         try { if (localStorage.getItem('sg-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
         // daftar container disembunyikan (tablet / layar lebar), disimpan per perangkat
         try { if (localStorage.getItem('sg-list') === 'closed') document.documentElement.classList.add('sg-list-closed'); } catch (e) {}
+        // halaman yang disiapkan di latar (prerender, lihat speculationrules) tapi baru dibuka > 20 detik kemudian: muat ulang
+        // supaya data container tidak basi
+        if (document.prerendering) {
+            const preAt = Date.now();
+            document.addEventListener('prerenderingchange', () => { if (Date.now() - preAt > 20000) location.reload(); }, { once: true });
+        }
+    </script>
+    {{-- buka detail container lebih cepat: halaman kartu disiapkan di latar saat kartu disentuh / disorot (Chrome 121+);
+         browser lain mengabaikan. Hanya link utama kartu, bukan tombol Edit / aksi lain --}}
+    <script type="speculationrules">
+        {"prerender": [{"where": {"selector_matches": ".sg-card__link"}, "eagerness": "moderate"}]}
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -925,6 +936,29 @@
     window.addEventListener('online', syncOnline);
     window.addEventListener('offline', syncOnline);
     syncOnline();
+
+    // ---------- ketuk kartu container: langsung ditandai terpilih + panel detail "Memuat..." sambil halaman dibuka
+    // (tidak menunggu halaman baru selesai dimuat); kembali lewat tombol Back (bfcache) dibersihkan lagi
+    const detailPane = document.querySelector('.sg-split__detail');
+    let prevSelected = null;
+    document.addEventListener('click', e => {
+        const link = e.target.closest('.sg-card__link');
+        if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        const card = link.closest('.sg-card');
+        prevSelected = document.querySelector('.sg-card.is-selected');
+        document.querySelectorAll('.sg-card.is-selected, .sg-card.is-opening').forEach(c => c.classList.remove('is-selected', 'is-opening'));
+        card.classList.add('is-selected', 'is-opening');
+        if (detailPane) {
+            detailPane.classList.add('is-opening');
+            detailPane.dataset.opening = (card.querySelector('.sg-card__no') || {}).textContent || '';
+        }
+    });
+    window.addEventListener('pageshow', e => {
+        if (!e.persisted) return;
+        document.querySelectorAll('.sg-card.is-opening').forEach(c => c.classList.remove('is-opening', 'is-selected'));
+        if (prevSelected) prevSelected.classList.add('is-selected');
+        if (detailPane) detailPane.classList.remove('is-opening');
+    });
 
     // ---------- efek suara dialog; on/off lewat tombol di header, disimpan per perangkat (localStorage 'dialog-sound' = 'off').
     // Dialog konfirmasi (ada tombol Batal): file suara di #sgDialog[data-voice]; data wajib terlewat saat simpan:
