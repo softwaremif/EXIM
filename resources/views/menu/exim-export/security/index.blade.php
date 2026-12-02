@@ -165,6 +165,50 @@
                 </div>
             </div>
         </div>
+        {{-- posisi scroll daftar kiri tetap saat pindah container (halaman dimuat ulang tiap klik kartu): disimpan di
+             sessionStorage per filter / pencarian / lokasi, dipulihkan di sini sebelum halaman tampil (tanpa loncat) --}}
+        <script>
+        (function () {
+            const list = document.getElementById('sgList');
+            const KEY = 'sg-list-scroll';
+            const ctx = @json(($filter ?? '') . '|' . ($q ?? '') . '|' . ($lokasi ?? ''));
+            const hasSel = @json($hasSel);
+            const read = () => { try { const v = JSON.parse(sessionStorage.getItem(KEY) || 'null'); return v && v.ctx === ctx ? v : null; } catch (e) { return null; } };
+            const save = () => {
+                try {
+                    const prev = read() || {};
+                    // daftar tersembunyi (HP saat container terpilih / daftar ditutup): posisi daftar terakhir dipertahankan;
+                    // HP: daftar = scroll halaman (hanya saat daftar tampil, tanpa container terpilih)
+                    const shown = list.clientHeight > 0;
+                    sessionStorage.setItem(KEY, JSON.stringify({ ctx, list: shown ? list.scrollTop : (prev.list || 0),
+                        win: hasSel || !shown ? (prev.win || 0) : window.scrollY }));
+                } catch (e) {}
+            };
+            const restore = () => {
+                const v = read();
+                if (v) {
+                    list.scrollTop = v.list || 0;
+                    if (!hasSel && v.win) window.scrollTo(0, v.win);
+                }
+                // belum ada posisi tersimpan (mis. dibuka dari scan QR): kartu terpilih dibuat terlihat
+                const sel = list.querySelector('.sg-card.is-selected');
+                if (sel && list.scrollHeight > list.clientHeight) {
+                    const lr = list.getBoundingClientRect(), cr = sel.getBoundingClientRect();
+                    if (cr.top < lr.top || cr.bottom > lr.bottom) list.scrollTop += cr.top - lr.top - lr.height / 3;
+                }
+            };
+            restore();
+            // halaman disiapkan di latar (prerender) sebelum diketuk: pulihkan lagi dengan posisi terakhir saat dibuka
+            document.addEventListener('prerenderingchange', restore, { once: true });
+            let t;
+            const onScroll = () => { clearTimeout(t); t = setTimeout(save, 100); };
+            list.addEventListener('scroll', onScroll, { passive: true });
+            window.addEventListener('scroll', onScroll, { passive: true });
+            // simpan pas saat kartu diketuk / halaman ditinggal
+            list.addEventListener('pointerdown', save, { passive: true });
+            window.addEventListener('pagehide', save);
+        })();
+        </script>
 
         {{-- Detail: form gate in / ringkasan kedatangan --}}
         <div class="sg-split__detail">

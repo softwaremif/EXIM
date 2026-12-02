@@ -636,7 +636,7 @@ class GateController extends Controller
         abort_unless($cont, 404, 'Container tidak ditemukan.');
         try {
             $res = \Illuminate\Support\Facades\Http::packing()->timeout(20)
-                ->get(rtrim(config('services.packing.url'), '/') . '/api/packing/security/container-cartons', ['contpk' => $cont->contpk]);
+                ->get(rtrim(config('services.packing.url'), '/') . '/api/packing/security/container-cartons', ['contpk' => $cont->contpk, 'exportpk' => $cont->exportpk]);
         } catch (\Throwable $e) {
             return response()->json(['message' => 'Sistem Packing List tidak bisa dihubungi.'], 502);
         }
@@ -683,6 +683,7 @@ class GateController extends Controller
             $res = \Illuminate\Support\Facades\Http::packing()->timeout(30)->acceptJson()
                 ->post(rtrim(config('services.packing.url'), '/') . '/api/packing/security/check', [
                     'contpk'  => (int) $cont->contpk,
+                    'exportpk' => (int) $cont->exportpk,   // supaya query carton di Packing memakai index
                     'keys'    => $v['keys'] ?? [],
                     'all'     => (bool) ($v['all'] ?? false),
                     'checked' => (bool) $v['checked'],
@@ -1867,11 +1868,15 @@ class GateController extends Controller
     {
         $spsOf = fn($c) => $c->members->count() > 1 ? $c->members : collect([$c]);
         $pks = $containers->flatMap(fn($c) => $spsOf($c)->pluck('contpk'))->map(fn($v) => (int) $v)->unique()->values();
+        // filter exportpk juga: pack (jutaan baris) hanya ber-index (exportpk, exportdtpk, contpk); carton di container
+        // selalu ber-exportpk SP container itu (load / unload mengisi & mengosongkan keduanya bersamaan)
+        $exps = $containers->flatMap(fn($c) => $spsOf($c)->pluck('exportpk'))->map(fn($v) => (int) $v)->filter()->unique()->values();
         $units = collect();
         $failed = false;
         try {
             if ($pks->isNotEmpty()) {
                 $rows = DB::connection('mysql_andon')->table('pack')->leftJoin('po', 'po.popk', '=', 'pack.popk')
+                    ->whereIn('pack.exportpk', $exps->all())
                     ->whereIn('pack.contpk', $pks->all())
                     ->get(['pack.contpk', 'pack.popk', 'pack.carton', 'pack.part', 'pack.mixno', 'pack.bundlepk', 'pack.status',
                         'pack.cekdate1', 'pack.cekdate2', 'pack.created_by', 'po.mif']);
@@ -1928,7 +1933,8 @@ class GateController extends Controller
         $c->carton_count = null;
         $c->lokasi_auto = null;
         try {
-            $pack = DB::connection('mysql_andon')->table('pack')->where('contpk', $c->contpk)
+            // exportpk ikut difilter supaya memakai index (exportpk, exportdtpk, contpk), lihat attachStuffProgress
+            $pack = DB::connection('mysql_andon')->table('pack')->where('exportpk', $c->exportpk)->where('contpk', $c->contpk)
                 ->selectRaw("COUNT(DISTINCT CASE WHEN bundlepk IS NOT NULL AND bundlepk <> 0 THEN CONCAT('b', bundlepk)
                     WHEN mixno IS NOT NULL AND mixno <> '' THEN CONCAT('m', mixno)
                     ELSE CONCAT_WS('|', carton, POno, OP) END) AS cartons, GROUP_CONCAT(DISTINCT mif ORDER BY mif) AS mif")
