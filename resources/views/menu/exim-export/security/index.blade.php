@@ -44,6 +44,13 @@
             <span class="sg-appbar__sub">{{ now()->isoFormat('dddd, D MMM YYYY') }}</span>
         </h1>
         <span class="sg-appbar__shift">{{ $login }}</span>
+        {{-- indikator sinyal: kualitas koneksi perangkat ke server (ping berkala, skrip "indikator sinyal" di bawah);
+             browser tidak bisa membaca kekuatan sinyal WiFi langsung. Ketuk = ukur ulang --}}
+        <button type="button" class="sg-sig" id="sigMeter" data-level="" data-ping="{{ route('security.gate.net.ping') }}"
+            aria-label="Sinyal: mengukur" title="Sinyal: mengukur...">
+            <span class="sg-sig__bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="sg-sig__text" data-sig-text>…</span>
+        </button>
         {{-- muncul kalau browser siap menginstal aplikasi (HTTPS + manifest + service worker), lihat GateAppController --}}
         <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" id="btnInstall" aria-label="Instal aplikasi Security Gate" title="Instal aplikasi" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'download'])</button>
         <a class="sg-btn sg-btn--ghost sg-btn--icon" href="{{ route('security.gate.calendar') }}" aria-label="Kalender ECA container" title="Kalender ECA">@include('menu.exim-export.security.partials.icon', ['name' => 'calendar'])</a>
@@ -245,6 +252,87 @@
 <template data-icon-wifi>@include('menu.exim-export.security.partials.icon', ['name' => 'wifi'])</template>
 <template data-icon-warn>@include('menu.exim-export.security.partials.icon', ['name' => 'warn'])</template>
 <script>
+// Indikator sinyal di header: tiap 10 detik 3 ping kecil ke server (net-test/ping), waktu jaringan = total - server_ms.
+// Hijau (4 bar) = bagus, kuning (2-3 bar) = sedang, merah (1 bar) = buruk / offline. Berhenti saat tab tidak terlihat.
+(function () {
+    const el = document.getElementById('sigMeter');
+    if (!el) return;
+    const text = el.querySelector('[data-sig-text]');
+    const PINGS = 3, TIMEOUT = 4000, EVERY = 10000;
+    let timer = null, running = false;
+
+    async function ping() {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), TIMEOUT);
+        const start = performance.now();
+        try {
+            const res = await fetch(el.dataset.ping + '?t=' + Date.now(), { cache: 'no-store', signal: ctl.signal, headers: { 'Accept': 'application/json' } });
+            const total = performance.now() - start;
+            // server terjangkau walau balasan bukan JSON (mis. sesi habis -> halaman login): tetap dihitung tersambung
+            const json = await res.json().catch(() => ({}));
+            if (res.status >= 500) return null;
+            return Math.max(1, total - (Number(json.server_ms) || 0));
+        } catch (e) {
+            return null;
+        } finally {
+            clearTimeout(t);
+        }
+    }
+
+    function show(level, bars, label, detail) {
+        el.dataset.level = level;
+        el.dataset.bars = bars;
+        text.textContent = label;
+        el.title = 'Sinyal ' + detail + '\nKetuk untuk ukur ulang';
+        el.setAttribute('aria-label', 'Sinyal ' + detail);
+    }
+
+    async function measure() {
+        if (running) return;
+        running = true;
+        el.classList.add('is-measuring');
+        try {
+            if (!navigator.onLine) {
+                show('bad', 1, 'Offline', 'buruk: perangkat offline');
+                return;
+            }
+            const ms = [];
+            let fail = 0;
+            for (let i = 0; i < PINGS; i++) {
+                const v = await ping();
+                if (v === null) fail++; else ms.push(v);
+            }
+            if (!ms.length) {
+                show('bad', 1, 'Putus', 'buruk: server tidak terjangkau');
+                return;
+            }
+            ms.sort((a, b) => a - b);
+            const rtt = Math.round(ms[Math.floor(ms.length / 2)]);
+            const lost = fail ? ` · ${fail}/${PINGS} gagal` : '';
+            if (fail === 0 && rtt <= 150) show('good', 4, rtt + ' ms', `bagus: ${rtt} ms`);
+            else if (fail <= 1 && rtt <= 300) show('mid', 3, rtt + ' ms', `sedang: ${rtt} ms${lost}`);
+            else if (fail <= 1 && rtt <= 700) show('mid', 2, rtt + ' ms', `sedang: ${rtt} ms${lost}`);
+            else show('bad', 1, rtt + ' ms', `buruk: ${rtt} ms${lost}`);
+        } finally {
+            running = false;
+            el.classList.remove('is-measuring');
+        }
+    }
+
+    function schedule() {
+        clearInterval(timer);
+        timer = document.hidden ? null : setInterval(measure, EVERY);
+    }
+
+    el.addEventListener('click', measure);
+    window.addEventListener('online', measure);
+    window.addEventListener('offline', measure);
+    document.addEventListener('visibilitychange', () => { schedule(); if (!document.hidden) measure(); });
+    if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', measure);
+    schedule();
+    measure();
+})();
+
 // Tes koneksi (ikon WiFi di header). Per request diukur waktu total di perangkat dan waktu proses server (server_ms,
 // dikirim server); selisihnya = waktu jaringan. Upload memakai potongan sama dengan upload foto / video (CHUNK_SIZE).
 // Setelah selesai tampil laporan lengkap + tombol Salin laporan (teks untuk dikirim ke IT).
