@@ -191,7 +191,7 @@ class ShipplanController extends Controller
             ->whereIn('cont.' . $col, $tripByExport->unique()->values()->all())
             ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
             ->orderBy('cont.contpk')
-            ->get(['cont.' . $col . ' as trip', 'cont.contpk', 'cont.exportpk'])
+            ->get(['cont.' . $col . ' as trip', 'cont.contpk', 'cont.exportpk', 'cont.type'])
             ->groupBy('trip');
 
         foreach ($rows as $row) {
@@ -200,8 +200,10 @@ class ShipplanController extends Controller
             if ($sps->count() < 2) {
                 continue;
             }
-            $leaderExport = optional(($members->get($trip) ?? collect())->firstWhere('contpk', $trip))->exportpk;
+            $leaderRow = ($members->get($trip) ?? collect())->firstWhere('contpk', $trip);
+            $leaderExport = optional($leaderRow)->exportpk;
             $row->truck = [
+                'kind'      => strtolower(trim((string) optional($leaderRow)->type)) === 'lcl' ? 'lcl' : 'container',
                 'count'     => $sps->count(),
                 'is_leader' => (int) $leaderExport === (int) $row->exportpk,
                 'leader'    => $leaderExport ? $this->idship($leaderExport) : null,
@@ -4177,7 +4179,7 @@ class ShipplanController extends Controller
     }
 
     // ====================================================================
-    // Satu truk LCL untuk beberapa shipment plan (khusus Manager EXIM). Data truk diisi Security Gate
+    // Gabung SP: satu truk LCL / satu container untuk beberapa shipment plan (khusus Manager EXIM). Data truk diisi Security Gate
     // sekali di SP induk lalu disalin ke SP anggota (App\Services\LclTrip, GateController::TRIP_COLUMN).
     // ====================================================================
 
@@ -4186,18 +4188,31 @@ class ShipplanController extends Controller
         return 'SP' . str_pad((int) $exportpk, 4, '0', STR_PAD_LEFT);
     }
 
-    // satu-satunya container LCL shipment plan: [cont, null] atau [null, pesan error]
-    private function lclCont($exportpk): array
+    // jenis gabungan: 'lcl' (satu truk, acuan plat) atau tipe container (20ft / 40ft / 40hc, satu container, acuan no. container)
+    private function tripKind($cont): string
     {
-        $lcl = DB::table('cont')->where('exportpk', $exportpk)->get()
-            ->filter(fn($c) => strtolower(trim((string) $c->type)) === 'lcl');
-        if ($lcl->isEmpty()) {
-            return [null, $this->idship($exportpk) . ' bukan LCL (tidak ada container bertipe LCL).'];
+        return strtolower(trim((string) ($cont->type ?? '')));
+    }
+
+    private function tripNoun($kind): string
+    {
+        return $kind === 'lcl' ? 'truk' : 'container';
+    }
+
+    // satu-satunya container / truk LCL shipment plan: [cont, null] atau [null, pesan error]
+    private function tripCont($exportpk): array
+    {
+        $conts = DB::table('cont')->where('exportpk', $exportpk)->get();
+        if ($conts->isEmpty()) {
+            return [null, $this->idship($exportpk) . ' belum punya container / truk LCL. Isi dulu di menu Container.'];
         }
-        if ($lcl->count() > 1) {
-            return [null, $this->idship($exportpk) . ' punya lebih dari 1 container LCL.'];
+        if ($conts->count() > 1) {
+            return [null, $this->idship($exportpk) . ' punya lebih dari 1 container / truk, tidak bisa digabung.'];
         }
-        return [$lcl->first(), null];
+        if ($this->tripKind($conts->first()) === '') {
+            return [null, $this->idship($exportpk) . ' belum memilih tipe container.'];
+        }
+        return [$conts->first(), null];
     }
 
     // baris SP untuk modal Satu truk: ID, buyer, PO, ECA, plat, PIC EXIM
@@ -4213,6 +4228,8 @@ class ShipplanController extends Controller
             'POno'     => $r->POno,
             'eca'      => $r->contdate,
             'nopol'    => $r->nopol,
+            'contno'   => $r->contno,
+            'type'     => $r->type,
             'pic'      => $pics[$r->userpk] ?? null,
             'arrived'  => !empty($r->actcontdate),
         ])->values()->all();
@@ -4221,7 +4238,6 @@ class ShipplanController extends Controller
     private function truckQuery()
     {
         return DB::table('cont')->join('export', 'export.exportpk', '=', 'cont.exportpk')
-            ->whereRaw('LOWER(TRIM(cont.type)) = ?', ['lcl'])
             ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
             ->select('cont.*', 'export.buyer', 'export.POno', 'export.contdate', 'export.userpk');
     }
@@ -4236,29 +4252,32 @@ class ShipplanController extends Controller
         if (!$export) {
             return response()->json(['success' => false, 'message' => 'Shipment plan tidak ditemukan.'], 404);
         }
-        [$cont, $err] = $this->lclCont($exportpk);
+        [$cont, $err] = $this->tripCont($exportpk);
         if ($err) {
             return response()->json(['success' => false, 'message' => $err], 422);
         }
 
         $col = GateController::TRIP_COLUMN;
+        $kind = $this->tripKind($cont);
         $trip = (int) $cont->{$col} > 0 ? (int) $cont->{$col} : 0;
         $members = $trip ? $this->truckQuery()->where('cont.' . $col, $trip)->orderBy('cont.contpk')->get()
             : $this->truckQuery()->where('cont.contpk', $cont->contpk)->get();
         $leader = $trip ? DB::table('cont')->where('contpk', $trip)->first() : $cont;
 
-        // kandidat: SP LCL aktif, belum keluar, belum di truk lain; tanpa kata kunci = ECA +-14 hari
+        // kandidat: SP aktif dengan jenis sama (LCL dengan LCL, container dengan tipe yang sama), belum keluar,
+        // belum di truk / container lain; tanpa kata kunci = ECA +-14 hari
         $search = trim((string) $request->input('q', ''));
         $idShip = preg_match('/^\s*(?:SP)?0*(\d+)\s*$/i', $search, $m) ? (int) $m[1] : null;
         $eca = $export->contdate;
         $cands = $this->truckQuery()
             ->whereNotIn('cont.contpk', $members->pluck('contpk')->all())
+            ->whereRaw('LOWER(TRIM(cont.type)) = ?', [$kind])
             ->whereNull('cont.gate_out_at')
             ->where(fn($q) => $q->whereNull('cont.' . $col)->orWhere('cont.' . $col, '<=', 0))
             ->when($search !== '', fn($q) => $q->where(function ($w) use ($search, $idShip) {
                 if ($idShip !== null) $w->orWhere('export.exportpk', $idShip);
                 $w->orWhere('export.POno', 'like', "%{$search}%")->orWhere('export.buyer', 'like', "%{$search}%")
-                    ->orWhere('cont.nopol', 'like', "%{$search}%");
+                    ->orWhere('cont.nopol', 'like', "%{$search}%")->orWhere('cont.contno', 'like', '%' . preg_replace('/\s+/', '', $search) . '%');
             }))
             ->when($search === '' && $eca, fn($q) => $q->whereBetween('export.contdate', [
                 Carbon::parse($eca)->subDays(14)->toDateString(), Carbon::parse($eca)->addDays(14)->toDateString()]))
@@ -4266,8 +4285,8 @@ class ShipplanController extends Controller
             ->orderByDesc('export.exportpk')
             ->limit(150)
             ->get();
-        // SP dengan lebih dari 1 container LCL tidak bisa disatukan
-        $multi = DB::table('cont')->whereIn('exportpk', $cands->pluck('exportpk')->all())->whereRaw('LOWER(TRIM(type)) = ?', ['lcl'])
+        // SP dengan lebih dari 1 container / truk tidak bisa disatukan
+        $multi = DB::table('cont')->whereIn('exportpk', $cands->pluck('exportpk')->all())
             ->selectRaw('exportpk, COUNT(*) n')->groupBy('exportpk')->having('n', '>', 1)->pluck('n', 'exportpk');
 
         return response()->json([
@@ -4275,29 +4294,32 @@ class ShipplanController extends Controller
             'idship'     => $this->idship($exportpk),
             'is_manager' => ShipplanAccess::isManager(),
             'leader'     => $trip ?: null,
+            'kind'       => $kind === 'lcl' ? 'lcl' : 'container',
+            'type'       => $cont->type,
             'nopol'      => $leader->nopol ?: $cont->nopol,
+            'contno'     => $leader->contno ?: $cont->contno,
             'eca'        => $eca,
             'closed'     => LclTrip::hasGateData($leader) ? LclTrip::closedReason($leader) : null,
             'filled'     => LclTrip::hasGateData($leader),
             'members'    => array_map(fn($r) => $r + ['is_leader' => $trip && $r['contpk'] === $trip], $this->truckRows($members)),
             'candidates' => array_map(function ($r) use ($cands, $multi) {
                 $c = $cands->firstWhere('contpk', $r['contpk']);
-                $r['blocked'] = isset($multi[$r['exportpk']]) ? 'Lebih dari 1 container LCL'
-                    : (LclTrip::hasGateData($c) ? 'Sudah diisi security sebagai truk lain' : null);
+                $r['blocked'] = isset($multi[$r['exportpk']]) ? 'Lebih dari 1 container / truk'
+                    : (LclTrip::hasGateData($c) ? 'Sudah diisi security sebagai ' . $this->tripNoun($this->tripKind($c)) . ' lain' : null);
                 return $r;
             }, $this->truckRows($cands)),
         ]);
     }
 
     /**
-     * POST /export/truck  body: exportpk, members[] (SP lain yang disatukan), nopol, contdate (ECA)
-     * Semua SP truk diberi plat & ECA yang sama dan dikunci ke SP induk (gate_trip). Induk = truk yang sudah ada,
+     * POST /export/truck  body: exportpk, members[] (SP lain yang disatukan), nopol (LCL) / contno (container), contdate (ECA)
+     * Semua SP truk diberi plat (LCL) / no. container & ECA yang sama dan dikunci ke SP induk (gate_trip). Induk = truk yang sudah ada,
      * SP yang sudah diisi security, atau contpk terkecil. Data truk yang sudah diisi security tersalin ke SP baru.
      */
     public function truckSave(Request $request)
     {
         if (!ShipplanAccess::isManager()) {
-            return response()->json(['success' => false, 'message' => 'Hanya Manager EXIM yang bisa menyatukan SP dalam satu truk.'], 403);
+            return response()->json(['success' => false, 'message' => 'Hanya Manager EXIM yang bisa menggabung SP.'], 403);
         }
         if (!LclTrip::ready()) {
             return response()->json(['success' => false, 'message' => 'Kolom gate_trip pada table cont belum ada. Hubungi IT.'], 503);
@@ -4306,10 +4328,10 @@ class ShipplanController extends Controller
             'exportpk'  => 'required|integer',
             'members'   => 'nullable|array',
             'members.*' => 'integer',
-            'nopol'     => 'required|string|max:20',
+            'nopol'     => 'nullable|string|max:20',
+            'contno'    => 'nullable|string|max:100',
             'contdate'  => 'required|date',
         ], [
-            'nopol.required'    => 'Isi plat truk.',
             'contdate.required' => 'Isi ECA.',
         ]);
         $fail = fn($msg) => response()->json(['success' => false, 'message' => $msg], 422);
@@ -4321,26 +4343,43 @@ class ShipplanController extends Controller
             if (!$export || (int) $export->stscancel === 1) {
                 return $fail($this->idship($pk) . ' tidak ditemukan / sudah dibatalkan.');
             }
-            [$cont, $err] = $this->lclCont($pk);
+            [$cont, $err] = $this->tripCont($pk);
             if ($err) {
                 return $fail($err);
             }
             $conts->push($cont);
         }
 
+        // satu truk LCL / satu container: semua SP harus jenis yang sama (LCL, atau tipe container yang sama)
+        $kind = $this->tripKind($conts->first());
+        $noun = $this->tripNoun($kind);
+        $odd = $conts->filter(fn($c) => $this->tripKind($c) !== $kind);
+        if ($odd->isNotEmpty()) {
+            return $fail($odd->map(fn($c) => $this->idship($c->exportpk) . ' (' . ($c->type ?: '-') . ')')->implode(', ')
+                . ' beda tipe dengan ' . $this->idship($conts->first()->exportpk) . ' (' . $conts->first()->type . '). Hanya tipe yang sama yang bisa digabung.');
+        }
+        $nopol = Str::upper(preg_replace('/\s+/', ' ', trim((string) ($v['nopol'] ?? ''))));
+        $contno = strtoupper(preg_replace('/\s+/', '', (string) ($v['contno'] ?? '')));
+        if ($kind === 'lcl' && $nopol === '') {
+            return $fail('Isi plat truk.');
+        }
+        if ($kind !== 'lcl' && $contno === '') {
+            return $fail('Isi no. container.');
+        }
+
         // induk: truk yang sudah ada (maks. satu), SP yang sudah diisi security (maks. satu), atau contpk terkecil
         $trips = $conts->map(fn($c) => (int) $c->{$col})->filter(fn($t) => $t > 0)->unique()->values();
         if ($trips->count() > 1) {
-            return $fail('SP yang dipilih berasal dari truk berbeda. Lepas dulu SP dari truk lamanya.');
+            return $fail("SP yang dipilih berasal dari {$noun} berbeda. Lepas dulu SP dari {$noun} lamanya.");
         }
         $leaderPk = (int) $trips->first();
         if (!$leaderPk) {
             if ($conts->count() < 2) {
-                return $fail('Pilih minimal 1 SP lain untuk disatukan dalam truk ini.');
+                return $fail("Pilih minimal 1 SP lain untuk disatukan dalam {$noun} ini.");
             }
             $filled = $conts->filter(fn($c) => LclTrip::hasGateData($c));
             if ($filled->count() > 1) {
-                return $fail($filled->map(fn($c) => $this->idship($c->exportpk))->implode(', ') . ' sudah diisi security sebagai truk berbeda.');
+                return $fail($filled->map(fn($c) => $this->idship($c->exportpk))->implode(', ') . " sudah diisi security sebagai {$noun} berbeda.");
             }
             $leaderPk = (int) ($filled->isNotEmpty() ? $filled->first()->contpk : $conts->min('contpk'));
         }
@@ -4349,19 +4388,20 @@ class ShipplanController extends Controller
         $newcomers = $conts->filter(fn($c) => (int) $c->contpk !== $leaderPk && (int) $c->{$col} !== $leaderPk);
         foreach ($newcomers as $c) {
             if (LclTrip::hasGateData($c)) {
-                return $fail($this->idship($c->exportpk) . ' sudah diisi security sebagai truk lain, tidak bisa disatukan.');
+                return $fail($this->idship($c->exportpk) . " sudah diisi security sebagai {$noun} lain, tidak bisa disatukan.");
             }
         }
         if ($newcomers->isNotEmpty() && LclTrip::hasGateData($leader) && ($why = LclTrip::closedReason($leader))) {
-            return $fail('SP tidak bisa ditambahkan ke truk ini: ' . $why);
+            return $fail("SP tidak bisa ditambahkan ke {$noun} ini: " . $why);
         }
 
-        $nopol = Str::upper(preg_replace('/\s+/', ' ', trim($v['nopol'])));
         $eca = Carbon::parse($v['contdate'])->toDateString();
         $allPks = DB::table('cont')->where($col, $leaderPk)->pluck('contpk')->merge($conts->pluck('contpk'))->map(fn($x) => (int) $x)->unique()->values();
 
-        DB::transaction(function () use ($allPks, $leaderPk, $col, $nopol, $eca) {
-            DB::table('cont')->whereIn('contpk', $allPks)->update([$col => $leaderPk, 'nopol' => $nopol]);
+        // LCL: plat disamakan; container: no. container disamakan (plat truk pembawa diisi security)
+        $same = $kind === 'lcl' ? ['nopol' => $nopol] : ['contno' => $contno];
+        DB::transaction(function () use ($allPks, $leaderPk, $col, $same, $eca) {
+            DB::table('cont')->whereIn('contpk', $allPks)->update([$col => $leaderPk] + $same);
             $exportpks = DB::table('cont')->whereIn('contpk', $allPks)->pluck('exportpk')->unique()->all();
             DB::table('export')->whereIn('exportpk', $exportpks)->update(['contdate' => $eca, 'dateupdt' => now()]);
             // truk yang sudah diisi security: jam tiba, foto, checklist, dst. ikut tersalin ke SP baru
@@ -4371,7 +4411,7 @@ class ShipplanController extends Controller
         $ids = DB::table('cont')->whereIn('contpk', $allPks)->orderBy('contpk')->pluck('exportpk')->map(fn($x) => $this->idship($x))->implode(', ');
         return response()->json([
             'success' => true,
-            'message' => "{$ids} sekarang satu truk ({$nopol}, ECA " . Carbon::parse($eca)->format('d/m/Y') . ').',
+            'message' => "{$ids} sekarang satu {$noun} (" . ($kind === 'lcl' ? $nopol : $contno) . ', ECA ' . Carbon::parse($eca)->format('d/m/Y') . ').',
         ]);
     }
 
@@ -4379,7 +4419,7 @@ class ShipplanController extends Controller
     public function truckRelease(Request $request)
     {
         if (!ShipplanAccess::isManager()) {
-            return response()->json(['success' => false, 'message' => 'Hanya Manager EXIM yang bisa melepas SP dari truk.'], 403);
+            return response()->json(['success' => false, 'message' => 'Hanya Manager EXIM yang bisa melepas SP dari gabungan.'], 403);
         }
         if (!LclTrip::ready()) {
             return response()->json(['success' => false, 'message' => 'Kolom gate_trip pada table cont belum ada. Hubungi IT.'], 503);
@@ -4388,23 +4428,24 @@ class ShipplanController extends Controller
         $fail = fn($msg) => response()->json(['success' => false, 'message' => $msg], 422);
         $col = GateController::TRIP_COLUMN;
 
-        [$cont, $err] = $this->lclCont($v['exportpk']);
+        [$cont, $err] = $this->tripCont($v['exportpk']);
         if ($err) {
             return $fail($err);
         }
+        $noun = $this->tripNoun($this->tripKind($cont));
         $trip = (int) $cont->{$col};
         if ($trip <= 0) {
-            return $fail($this->idship($cont->exportpk) . ' tidak tergabung di truk mana pun.');
+            return $fail($this->idship($cont->exportpk) . " tidak tergabung di {$noun} mana pun.");
         }
         $rows = DB::table('cont')->where($col, $trip)->get();
         $leader = $rows->firstWhere('contpk', $trip);
         if ($leader && !empty($leader->gate_out_at)) {
-            return $fail('Truk sudah keluar MIF, SP tidak bisa dilepas.');
+            return $fail(ucfirst($noun) . ' sudah keluar MIF, SP tidak bisa dilepas.');
         }
         $others = $rows->where('contpk', '<>', $cont->contpk)->values();
         $isLeader = (int) $cont->contpk === $trip;
         if ($isLeader && $others->isNotEmpty() && LclTrip::hasGateData($cont)) {
-            return $fail('SP induk menyimpan data & foto truk dari security, tidak bisa dilepas. Lepas SP lain di truk ini.');
+            return $fail("SP induk menyimpan data & foto {$noun} dari security, tidak bisa dilepas. Lepas SP lain di {$noun} ini.");
         }
 
         DB::transaction(function () use ($cont, $others, $isLeader, $col, $leader) {
@@ -4426,7 +4467,7 @@ class ShipplanController extends Controller
             }
         });
 
-        return response()->json(['success' => true, 'message' => $this->idship($cont->exportpk) . ' dilepas dari truk.']);
+        return response()->json(['success' => true, 'message' => $this->idship($cont->exportpk) . " dilepas dari {$noun}."]);
     }
 
     // export.popks dipakai available_cartons() sebagai daftar popk yang

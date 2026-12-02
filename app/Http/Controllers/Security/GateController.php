@@ -359,6 +359,8 @@ class GateController extends Controller
             $selected->members = $this->tripMembers($selected);
             $this->attachStuffProgress(collect([$selected]));   // progress stuffing di detail tab Container / Truk
             $selected->process_locked = $ready && $selected->arrived_at && !$selected->departed_at && $this->processLocked($selected);
+            // tab Muat tetap terbuka untuk security MIF yang sudah pernah memuat container ini (SP gabungan, pindah MIF)
+            $selected->load_locked = $selected->process_locked && $this->loadLocked($selected);
             $selected->people_lokasi = $this->securityPos() !== null ? $this->selectedPeopleLokasi($selected) : [];
             $selected->ck = $selected->members->firstWhere('contpk', $ckPk) ?: $selected;
             $selected->noseal = $this->tripSeal($selected);
@@ -712,8 +714,11 @@ class GateController extends Controller
         $cont = $this->editableCont($contpk, true);
         abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat.');
 
-        // truk sudah keluar: hanya jam tiba di pelabuhan / bandara (gate_port_at) yang disimpan; foto & video lewat upload
+        // truk sudah keluar: data tab Muat (lengkap, seperti saat catat keluar) & jam tiba di pelabuhan / bandara
+        // (gate_port_at) yang disimpan; seal & lainnya terkunci, foto & video lewat upload
         if (!empty($cont->gate_out_at)) {
+            $withLoad = !$this->isRejected($cont) && $this->stuffReady() && $request->has('gate_lokasi');
+            $update = $withLoad ? $this->validateStuffing($request, true, $cont) : [];
             $v = $request->validate(['gate_port_at' => 'nullable|date'], ['gate_port_at.date' => 'Jam tiba di pelabuhan tidak valid.']);
             $port = !empty($v['gate_port_at']) ? Carbon::parse($v['gate_port_at'])->second(0) : null;
             if ($port && $port->gt(now()->addMinute())) {
@@ -722,7 +727,13 @@ class GateController extends Controller
             if ($port && $port->lt(Carbon::parse($cont->gate_out_at)->second(0))) {
                 throw ValidationException::withMessages(['gate_port_at' => ['Jam tiba di pelabuhan tidak boleh sebelum jam keluar (' . Carbon::parse($cont->gate_out_at)->isoFormat('D MMM HH:mm') . ').']]);
             }
-            $update = ['gate_port_at' => $port ? $port->format('Y-m-d H:i:00') : null];
+            if ($withLoad && !empty($update['gate_open_at']) && $update['gate_open_at'] > Carbon::parse($cont->gate_out_at)->format('Y-m-d H:i:00')) {
+                throw ValidationException::withMessages(['gate_open_at' => ['Jam buka container tidak boleh setelah jam keluar (' . Carbon::parse($cont->gate_out_at)->isoFormat('D MMM HH:mm') . ').']]);
+            }
+            $update['gate_port_at'] = $port ? $port->format('Y-m-d H:i:00') : null;
+            if ($withLoad) {
+                $this->ownPeople($cont, $update);
+            }
             if ($this->editColumnsReady()) {
                 $update += ['gate_edit_at' => now(), 'gate_edit_userpk' => Session::get('userpk')];
             }
@@ -738,11 +749,12 @@ class GateController extends Controller
         $departed = false;
         // tab Muat / Seal di mode edit (process-input): disimpan bertahap seperti Simpan draft (boleh belum lengkap)
         // muat & seal: hanya security MIF tempat container berada, tidak saat dalam perjalanan pindah MIF
-        if (!$this->isRejected($cont) && !$this->processLocked($cont)) {
-            if ($this->stuffReady() && $request->has('gate_lokasi')) {
+        if (!$this->isRejected($cont)) {
+            // muat: juga security MIF yang sudah pernah memuat container ini (SP gabungan, setelah pindah MIF)
+            if ($this->stuffReady() && $request->has('gate_lokasi') && !$this->loadLocked($cont)) {
                 $data += $this->validateStuffing($request, false, $cont);
             }
-            if ($request->has('gate_seal_receiver_nrk')) {
+            if ($request->has('gate_seal_receiver_nrk') && !$this->processLocked($cont)) {
                 $data += $this->validateSeal($request, $cont, false);
             }
         }
@@ -2625,6 +2637,21 @@ class GateController extends Controller
         $pos = $this->posMif();
         $mif = $pos !== null ? $this->currentMif($cont) : null;
         return $pos !== null && $mif !== null && $mif !== $pos;
+    }
+
+    // isian tab Muat (data muat & petugas) terkunci untuk akun ini? Terbuka untuk security MIF tempat container
+    // berada dan MIF yang sudah pernah memuatnya (gate in di MIF itu / pernah masuk pintu MIF itu), juga saat pindah.
+    protected function loadLocked($cont): bool
+    {
+        $pos = $this->posMif();
+        if ($pos === null || !$this->processLocked($cont)) {
+            return false;
+        }
+        if ($this->doorsReady() && DB::table(self::STUFFING_TABLE)->where('contpk', $cont->contpk)->where('mif', $pos)->exists()) {
+            return false;
+        }
+        $login = !empty($cont->gate_userpk) ? DB::connection('mysql_akses')->table('user')->where('userpk', $cont->gate_userpk)->value('login') : null;
+        return $this->posMif($login) !== $pos;
     }
 
     // catatan "diterima di MIF" (pindahan, belum di pintu) ditutup saat masuk pintu / pindah lagi / keluar

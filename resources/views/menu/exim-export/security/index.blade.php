@@ -2446,15 +2446,17 @@
     const editPads = Array.from(form.querySelectorAll('[data-sign]')).map(initSignPad);
     // mode edit, container di MIF lain / dalam perjalanan: tab Muat, Seal, Gate out hanya dilihat (server melewati data ini)
     if (form.dataset.processLocked === '1') {
-        form.querySelectorAll('[data-panel="load"], [data-panel="seal"], [data-panel="out"]').forEach(p => {
+        // tab Muat tetap terbuka untuk MIF yang sudah pernah memuat container ini (data-load-locked="0")
+        const lockedSel = form.dataset.loadLocked === '1' ? '[data-panel="load"], [data-panel="seal"], [data-panel="out"]' : '[data-panel="seal"], [data-panel="out"]';
+        form.querySelectorAll(lockedSel).forEach(p => {
             if (p.matches('[data-door], #ckSection')) return;
             p.querySelectorAll('input, select, textarea, button').forEach(el => { if (!el.closest('.sg-panel__nav')) el.disabled = true; });
             p.querySelectorAll('[data-sign]').forEach(el => { el.style.pointerEvents = 'none'; });
         });
     }
-    // truk sudah keluar: hanya foto & video yang bisa diubah, isian lain terkunci (server juga menolak Simpan perubahan)
+    // truk sudah keluar: hanya foto & video dan isian tab Muat yang bisa diubah, isian lain terkunci (server hanya menyimpan itu)
     if (form.dataset.mediaOnly === '1') {
-        const keep = el => el.closest('[data-upload], [data-sim-open], [data-out-media], .sg-sim__upload, #contThumbs, .sg-panel__nav, #ckSection, [data-door], [data-field="gate_port_at"]');
+        const keep = el => el.closest('[data-upload], [data-sim-open], [data-out-media], .sg-sim__upload, #contThumbs, .sg-panel__nav, #ckSection, [data-door], [data-field="gate_port_at"], #panel-load');
         form.querySelectorAll('input, select, textarea, button').forEach(el => { if (!keep(el)) el.disabled = true; });
         form.classList.add('is-media-only');
     }

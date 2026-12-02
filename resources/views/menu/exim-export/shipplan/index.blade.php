@@ -3361,14 +3361,15 @@
                                     const idShip = v ? escapeHtml(v) : '-';
                                     const pic = row.login ? escapeHtml(row.login) : '-';
                                     const guserpk = {{ (int) Session::get('guserpk', 0) }};
-                                    // SP LCL yang digabung satu truk (menu Satu truk, cont.gate_trip): tanda + SP lain di truk itu
+                                    // SP yang digabung satu truk LCL / satu container (menu Gabung SP, cont.gate_trip): tanda + SP lain
                                     const t = row.truck;
-                                    const truckTip = t ? `Satu truk LCL (${t.count} SP)` +
+                                    const tLcl = t && t.kind === 'lcl';
+                                    const truckTip = t ? (tLcl ? `Satu truk LCL (${t.count} SP)` : `Satu container (${t.count} SP)`) +
                                         (t.leader ? ` · induk ${t.leader}` : '') +
                                         `\nBersama: ${t.others.join(', ')}` : '';
                                     const truckBadge = t ?
                                         `<span class="sp-truck-tag ${t.is_leader ? 'is-leader' : ''}" title="${escapeHtml(truckTip)}">
-                                            <i class="bi bi-truck"></i><span>1 truk · ${t.count} SP</span>${t.is_leader ? '<b>Induk</b>' : ''}
+                                            <i class="bi ${tLcl ? 'bi-truck' : 'bi-box-seam'}"></i><span>1 ${tLcl ? 'truk' : 'cont'} · ${t.count} SP</span>${t.is_leader ? '<b>Induk</b>' : ''}
                                         </span>` : '';
 
                                     return `
@@ -3949,7 +3950,7 @@
                 $('#menu_add_pono').toggleClass('d-none', isCancelled || isSegel == 1 || isLeave == 1);
                 // gabung shipment: tujuan harus aktif, belum Lock Shipment / Complete / keluar pabrik
                 $('#menu_merge').toggleClass('d-none', isCancelled || isSegel == 1 || isLeave == 1 || lockship == 1);
-                // satu truk LCL: shipment aktif yang containernya belum keluar pabrik
+                // gabung SP (satu truk LCL / satu container): shipment aktif yang containernya belum keluar pabrik
                 $('#menu_truck').toggleClass('d-none', isCancelled || isLeave == 1);
                 $('#cancelled').toggleClass('d-none', !isCancelled);
                 // shipment hasil gabung: "Digabung ke SPxxxx" (bukan "Cancelled")
@@ -6138,7 +6139,7 @@
 
                         $('#ordnop').text(data.OP ? 'ORDER NUMBER : ' + data.OP : 'No Order Number');
                         $('#buyerp').text(data.buyer ? 'BUYER : ' + data.buyer : 'No Buyer Information');
-                        $('#truckp').text(data.truck ? 'SATU TRUK : ' + data.truck : '');
+                        $('#truckp').text(data.truck ? 'GABUNG SP : ' + data.truck : '');
                         $('#POnop').text(data.POno ? 'PO : ' + String(data.POno).split(',').map(s => s.trim())
                             .filter(Boolean).join(', ') : 'No PO Number');
 
@@ -7626,13 +7627,35 @@
             };
         })();
 
-        // ---------- Satu truk (LCL): beberapa SP LCL dalam satu truk, khusus Manager EXIM ----------
-        // Plat & ECA disamakan, SP dikunci ke SP induk (cont.gate_trip). Security Gate mengisi data truk sekali,
+        // ---------- Gabung SP: beberapa SP dalam satu truk LCL / satu container, khusus Manager EXIM ----------
+        // LCL: plat & ECA disamakan; container (tipe sama): no. container & ECA disamakan. SP dikunci ke SP induk (cont.gate_trip). Security Gate mengisi data truk sekali,
         // otomatis tersalin ke semua SP. Diproses ShipplanController::truckInfo / truckSave / truckRelease.
         (function() {
             let trkExportpk = null;
             let trkCands = [];
             let trkData = null;
+            // jenis gabungan dari server: 'lcl' (satu truk, acuan plat) / 'container' (tipe sama, acuan no. container)
+            const isLcl = () => !trkData || trkData.kind !== 'container';
+            const noun = () => isLcl() ? 'truk' : 'container';
+            const noteText = () => isLcl()
+                ? 'Plat &amp; ECA semua SP di truk ini akan disamakan. SP yang sudah diisi security sebagai truk lain, atau truk yang sudah dipasang seal / ditolak / keluar, tidak bisa ditambah.'
+                : 'No. container &amp; ECA semua SP di container ini akan disamakan. Hanya SP dengan tipe container yang sama yang bisa digabung. SP yang sudah diisi security sebagai container lain, atau container yang sudah dipasang seal / ditolak / keluar, tidak bisa ditambah.';
+            function applyKind() {
+                const lcl = isLcl();
+                document.getElementById('trkNopolWrap').classList.toggle('d-none', !lcl);
+                document.getElementById('trkContnoWrap').classList.toggle('d-none', lcl);
+                document.getElementById('trkType').textContent = lcl ? '' : '(' + (trkData.type || '-') + ')';
+                document.getElementById('trkSubText').textContent = lcl
+                    ? 'Beberapa shipment plan LCL diangkut satu truk.' : `Beberapa shipment plan dimuat dalam satu container ${trkData.type || ''}.`;
+                document.getElementById('trkAddLabel').textContent = lcl ? 'Tambah SP LCL lain' : `Tambah SP container ${trkData.type || ''} lain`;
+                document.getElementById('trkColRef').textContent = lcl ? 'ECA · Plat' : 'ECA · No. container';
+                document.querySelector('#modalTruck .trk-icon').innerHTML = `<i class="bi ${lcl ? 'bi-truck' : 'bi-box-seam'}"></i>`;
+                const note = document.getElementById('trkNote');
+                if (!trkData.closed) {
+                    note.className = 'trk-note';
+                    note.innerHTML = '<i class="bi bi-info-circle me-1"></i>' + noteText();
+                }
+            }
             const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
             const fmtDate = d => d ? String(d).slice(0, 10).split('-').reverse().join('/') : '-';
             const stateRow = (html, cls = '') => `<tr class="trk-state"><td colspan="5" class="${cls}">${html}</td></tr>`;
@@ -7652,7 +7675,7 @@
                         #modalTruck .trk-form label { display: block; font-size: .72rem; font-weight: 700; color: #667085; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
                         #modalTruck .trk-form input { padding: 7px 12px; border: 1px solid #D0D5DD; border-radius: 10px; font-size: .88rem; outline: none; }
                         #modalTruck .trk-form input:focus { border-color: #84ADFF; box-shadow: 0 0 0 3px rgba(47,111,237,.12); }
-                        #modalTruck .trk-form #trkNopol { width: 180px; text-transform: uppercase; font-family: monospace; }
+                        #modalTruck .trk-form #trkNopol, #modalTruck .trk-form #trkContno { width: 180px; text-transform: uppercase; font-family: monospace; }
                         #modalTruck .trk-note { margin: 12px 22px 0; padding: 10px 12px; border-radius: 10px; background: #F8F9FC; color: #475467; font-size: .8rem; }
                         #modalTruck .trk-warn { background: #FEF3F2; color: #B42318; }
                         #modalTruck .trk-label { margin: 14px 22px 6px; font-size: .72rem; font-weight: 700; color: #667085; text-transform: uppercase; letter-spacing: .04em; }
@@ -7688,13 +7711,14 @@
                             <div class="trk-icon"><i class="bi bi-truck"></i></div>
                             <div class="flex-fill">
                                 <h5 class="trk-title">Gabung SP</h5>
-                                <p class="trk-sub">Beberapa shipment plan LCL diangkut satu truk. Security mengisi data truk sekali, otomatis tersimpan di semua SP.
+                                <p class="trk-sub"><span id="trkSubText">Beberapa shipment plan diangkut satu truk LCL / satu container.</span> Security mengisi data sekali, otomatis tersimpan di semua SP.
                                     <span class="trk-chip"><i class="bi bi-hash"></i><span id="trkIdship">-</span></span></p>
                             </div>
                             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                         </div>
                         <div class="trk-form">
-                            <div><label for="trkNopol">Plat truk</label><input type="text" id="trkNopol" maxlength="20" placeholder="B 1234 XX" autocomplete="off"></div>
+                            <div id="trkNopolWrap"><label for="trkNopol">Plat truk</label><input type="text" id="trkNopol" maxlength="20" placeholder="B 1234 XX" autocomplete="off"></div>
+                            <div id="trkContnoWrap" class="d-none"><label for="trkContno">No. container <span class="trk-small" id="trkType"></span></label><input type="text" id="trkContno" maxlength="20" placeholder="TCLU1234567" autocomplete="off"></div>
                             <div><label for="trkEca">ECA</label><input type="date" id="trkEca"></div>
                         </div>
                         <div class="trk-note" id="trkNote"><i class="bi bi-info-circle me-1"></i>
@@ -7703,11 +7727,11 @@
                         <div id="trkError" class="alert alert-danger py-2 mx-4 mt-3 mb-0 d-none"></div>
                         <div class="trk-label">SP di truk ini</div>
                         <div class="trk-members" id="trkMembers"></div>
-                        <div class="trk-label">Tambah SP LCL lain <span class="trk-small" id="trkTotal"></span></div>
+                        <div class="trk-label"><span id="trkAddLabel">Tambah SP lain</span> <span class="trk-small" id="trkTotal"></span></div>
                         <div class="trk-toolbar">
                             <div class="trk-search">
                                 <i class="bi bi-search"></i>
-                                <input type="text" id="trkSearch" placeholder="Cari ID shipment (SP0012), PO, buyer, plat... (tanpa kata kunci: ECA ±14 hari)">
+                                <input type="text" id="trkSearch" placeholder="Cari ID shipment (SP0012), PO, buyer, plat, no. container... (tanpa kata kunci: ECA ±14 hari)">
                             </div>
                         </div>
                         <div class="trk-body">
@@ -7717,7 +7741,7 @@
                                 <th>Shipment</th>
                                 <th>Buyer / PIC</th>
                                 <th>PO Number</th>
-                                <th>ECA · Plat</th>
+                                <th id="trkColRef">ECA · Plat</th>
                             </tr></thead>
                             <tbody id="trkBody"></tbody>
                             </table>
@@ -7778,11 +7802,11 @@
                             <div class="trk-small trk-po" title="${esc(m.POno)}">PO ${esc(m.POno || '-')}</div>
                         </div>
                         ${inTruck ? `<button type="button" class="btn btn-sm btn-outline-danger" data-release="${m.exportpk}" data-label="${esc(m.idship)}"><i class="bi bi-box-arrow-right me-1"></i>Lepas</button>` : ''}
-                    </div>`).join('') + (inTruck ? '' : '<div class="trk-small">Belum satu truk dengan SP lain. Pilih SP di bawah lalu Simpan.</div>');
+                    </div>`).join('') + (inTruck ? '' : `<div class="trk-small">Belum satu ${noun()} dengan SP lain. Pilih SP di bawah lalu Simpan.</div>`);
                 const note = document.getElementById('trkNote');
                 if (d.closed) {
                     note.className = 'trk-note trk-warn';
-                    note.innerHTML = `<i class="bi bi-slash-circle me-1"></i>${esc(d.closed)} SP lain tidak bisa ditambahkan ke truk ini.`;
+                    note.innerHTML = `<i class="bi bi-slash-circle me-1"></i>${esc(d.closed)} SP lain tidak bisa ditambahkan ke ${noun()} ini.`;
                 }
             }
 
@@ -7805,27 +7829,29 @@
                     if (full) {
                         document.getElementById('trkIdship').textContent = json.idship;
                         document.getElementById('trkNopol').value = json.nopol || '';
+                        document.getElementById('trkContno').value = json.contno || '';
                         document.getElementById('trkEca').value = json.eca ? String(json.eca).slice(0, 10) : '';
                     }
+                    applyKind();
                     renderMembers();
                     document.getElementById('btnTruckSave').disabled = false;
                     trkCands = json.candidates || [];
                     document.getElementById('trkTotal').textContent = '· ' + trkCands.length + ' SP';
                     if (!trkCands.length) {
-                        body.innerHTML = stateRow('<i class="bi bi-inbox me-1"></i> Tidak ada SP LCL lain yang cocok. Cari dengan ID shipment / PO / buyer.');
+                        body.innerHTML = stateRow(`<i class="bi bi-inbox me-1"></i> Tidak ada SP ${isLcl() ? 'LCL' : 'container ' + esc(trkData.type || '')} lain yang cocok. Cari dengan ID shipment / PO / buyer.`);
                         updateCount();
                         return;
                     }
                     const closed = !!json.closed;
                     body.innerHTML = trkCands.map((r, i) => {
-                        const blocked = r.blocked || (closed ? 'Truk ini tidak bisa ditambah SP' : '');
+                        const blocked = r.blocked || (closed ? `${isLcl() ? 'Truk' : 'Container'} ini tidak bisa ditambah SP` : '');
                         return `
                         <tr class="trk-row ${blocked ? 'is-blocked' : ''}" ${blocked ? `title="${esc(blocked)}"` : ''}>
                             <td class="text-center"><input type="checkbox" class="form-check-input trk-chk" data-i="${i}" ${blocked ? 'disabled' : ''} ${!blocked && keep.has(r.exportpk) ? 'checked' : ''}></td>
                             <td><div class="trk-id">${esc(r.idship)}</div>${blocked ? `<span class="trk-tag trk-tag-warn"><i class="bi bi-slash-circle"></i> ${esc(blocked)}</span>` : ''}</td>
                             <td>${esc(r.buyer || '-')}<div class="trk-small">PIC ${esc(r.pic || '-')}</div></td>
                             <td><div class="trk-po" title="${esc(r.POno)}">${esc(r.POno || '-')}</div></td>
-                            <td>${esc(fmtDate(r.eca))}<div class="trk-small">${esc(r.nopol || 'plat belum diisi')}</div></td>
+                            <td>${esc(fmtDate(r.eca))}<div class="trk-small">${isLcl() ? esc(r.nopol || 'plat belum diisi') : esc(r.contno || 'no. container belum diisi')}</div></td>
                         </tr>`;
                     }).join('');
                     updateCount();
@@ -7849,18 +7875,21 @@
 
             async function save() {
                 const rows = selected();
+                const lcl = isLcl();
                 const nopol = document.getElementById('trkNopol').value.trim();
+                const contno = document.getElementById('trkContno').value.replace(/\s+/g, '').toUpperCase();
                 const eca = document.getElementById('trkEca').value;
                 showError('');
-                if (!nopol || !eca) return showError('Isi plat truk dan ECA.');
-                if (!rows.length && trkData.members.length < 2) return showError('Pilih minimal 1 SP lain untuk disatukan dalam truk ini.');
+                if (lcl && (!nopol || !eca)) return showError('Isi plat truk dan ECA.');
+                if (!lcl && (!contno || !eca)) return showError('Isi no. container dan ECA.');
+                if (!rows.length && trkData.members.length < 2) return showError(`Pilih minimal 1 SP lain untuk disatukan dalam ${noun()} ini.`);
                 const all = trkData.members.map(m => m.idship).concat(rows.map(r => r.idship));
                 const ok = await appConfirm(
-                    `${all.join(', ')} akan menjadi satu truk.\n\n`
-                    + `• Plat semua SP: ${nopol.toUpperCase()}\n`
+                    `${all.join(', ')} akan menjadi satu ${noun()}${lcl ? '' : ' ' + (trkData.type || '')}.\n\n`
+                    + (lcl ? `• Plat semua SP: ${nopol.toUpperCase()}\n` : `• No. container semua SP: ${contno}\n`)
                     + `• ECA semua SP: ${fmtDate(eca)}\n`
-                    + (trkData.filled && rows.length ? `• Data truk yang sudah diisi security (jam tiba, foto, checklist) ikut tersalin ke SP baru\n` : '')
-                    + `\nLanjutkan?`, { type: 'question', title: 'Simpan satu truk?', okText: 'Ya, simpan' });
+                    + (trkData.filled && rows.length ? `• Data ${noun()} yang sudah diisi security (jam tiba, foto, checklist) ikut tersalin ke SP baru\n` : '')
+                    + `\nLanjutkan?`, { type: 'question', title: `Simpan satu ${noun()}?`, okText: 'Ya, simpan' });
                 if (!ok) return;
                 const btn = document.getElementById('btnTruckSave');
                 const spin = document.getElementById('trkSpin');
@@ -7868,7 +7897,7 @@
                 spin.classList.remove('d-none');
                 try {
                     const json = await post('{{ route('export.truck.save') }}', {
-                        exportpk: trkExportpk, members: rows.map(r => r.exportpk), nopol: nopol, contdate: eca,
+                        exportpk: trkExportpk, members: rows.map(r => r.exportpk), nopol: lcl ? nopol : '', contno: lcl ? '' : contno, contdate: eca,
                     });
                     bootstrap.Modal.getInstance(document.getElementById('modalTruck')).hide();
                     showToast(json.message, 'success');
@@ -7883,8 +7912,9 @@
 
             async function release(exportpk, label, btn) {
                 showError('');
-                const ok = await appConfirm(`Lepas ${label} dari truk ini?\n\nData truk yang tersalin ke ${label} (jam tiba, foto, checklist, dst.) dikosongkan, dan ${label} kembali menjadi truk sendiri.`,
-                    { type: 'warning', title: 'Lepas dari truk?', okText: 'Ya, lepas' });
+                const n = noun();
+                const ok = await appConfirm(`Lepas ${label} dari ${n} ini?\n\nData ${n} yang tersalin ke ${label} (jam tiba, foto, checklist, dst.) dikosongkan, dan ${label} kembali menjadi ${n} sendiri.`,
+                    { type: 'warning', title: `Lepas dari ${n}?`, okText: 'Ya, lepas' });
                 if (!ok) return;
                 btn.disabled = true;
                 try {
@@ -7905,13 +7935,14 @@
                 trkExportpk = exportpk;
                 trkCands = [];
                 trkData = { members: [] };
+                document.getElementById('trkContno').value = '';
                 document.getElementById('trkIdship').textContent = 'SP' + String(exportpk).padStart(4, '0');
                 document.getElementById('trkSearch').value = '';
                 document.getElementById('trkMembers').innerHTML = '';
                 document.getElementById('trkBody').innerHTML = '';
                 const note = document.getElementById('trkNote');
                 note.className = 'trk-note';
-                note.innerHTML = '<i class="bi bi-info-circle me-1"></i>Plat &amp; ECA semua SP di truk ini akan disamakan. SP yang sudah diisi security sebagai truk lain, atau truk yang sudah dipasang seal / ditolak / keluar, tidak bisa ditambah.';
+                note.innerHTML = '<i class="bi bi-info-circle me-1"></i>Memuat...';
                 showError('');
                 updateCount();
                 const el = document.getElementById('modalTruck');
@@ -8199,7 +8230,7 @@
                     <button type="button" id="menu_merge" class="sp-action-item" onclick="onActionClick('merge')">
                         <i class="bi bi-intersect"></i> Gabung PO
                     </button>
-                    {{-- beberapa SP LCL dalam satu truk (security isi data truk sekali); khusus Manager EXIM --}}
+                    {{-- beberapa SP dalam satu truk LCL / satu container (security isi data sekali); khusus Manager EXIM --}}
                     @if (\App\Services\ShipplanAccess::isManager())
                         <button type="button" id="menu_truck" class="sp-action-item" onclick="onActionClick('truck')">
                             <i class="bi bi-truck"></i> Gabung SP

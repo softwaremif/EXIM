@@ -39,7 +39,7 @@
 </ol>
 
 <form id="gateForm" class="sg-main" novalidate
-    data-mode="{{ $editing ? 'edit' : 'new' }}" data-orig-result="{{ $result }}" data-media-only="{{ $mediaOnly ? 1 : 0 }}" data-process-locked="{{ !empty($s->process_locked) ? 1 : 0 }}"
+    data-mode="{{ $editing ? 'edit' : 'new' }}" data-orig-result="{{ $result }}" data-media-only="{{ $mediaOnly ? 1 : 0 }}" data-process-locked="{{ !empty($s->process_locked) ? 1 : 0 }}" data-load-locked="{{ !empty($s->load_locked) ? 1 : 0 }}"
     data-draft-url="{{ route('security.gate.draft', $s->contpk) }}"
     data-store-url="{{ route('security.gate.store', $s->contpk) }}"
     data-update-url="{{ route('security.gate.update', $s->contpk) }}"
@@ -153,10 +153,14 @@
         <p class="sg-hint sg-editnote">
             Jam gate in {{ $s->arrived_at->isoFormat('HH:mm, D MMM') }}{{ $s->departed_at ? ' dan jam keluar ' . $s->departed_at->isoFormat('HH:mm, D MMM') : '' }} tidak berubah.
             @if (!empty($s->process_locked) && !$mediaOnly)
-                Muat, seal dan gate out hanya bisa diubah security MIF {{ $s->stuffing->mif ?? '' }} (tempat container sekarang) setelah container diterima.
+                @if (empty($s->load_locked))
+                    Container sekarang di MIF {{ $s->stuffing->mif ?? '' }}: data <b>Muat</b> tetap bisa dilengkapi, seal dan gate out hanya bisa diubah security MIF {{ $s->stuffing->mif ?? '' }} setelah container diterima.
+                @else
+                    Muat, seal dan gate out hanya bisa diubah security MIF {{ $s->stuffing->mif ?? '' }} (tempat container sekarang) setelah container diterima.
+                @endif
             @endif
             @if ($mediaOnly)
-                Truk sudah keluar: hanya <b>foto &amp; video</b> (langsung tersimpan saat diambil) dan <b>jam tiba di pelabuhan</b> (tab Muat, tersimpan dengan Simpan perubahan) yang bisa diubah.
+                Truk sudah keluar: hanya <b>foto &amp; video</b> (langsung tersimpan saat diambil) dan <b>data tab Muat</b> termasuk jam tiba di pelabuhan (tersimpan dengan Simpan perubahan) yang bisa diubah.
             @else
                 Foto &amp; video langsung tersimpan saat diunggah. Data lain tersimpan dengan tombol <b>Simpan perubahan</b> di bawah setiap tab.
             @endif
