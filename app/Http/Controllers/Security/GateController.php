@@ -555,10 +555,7 @@ class GateController extends Controller
             abort_unless($this->outMediaReady(), 503, 'Kolom dokumentasi keluar (gate_out_media) belum ada. Hubungi IT.');
             $data += $this->validateSeal($request, $cont);
             $data += $this->validateStuffing($request, true, $cont);
-            // jam mulai muat dari finishing (action muat) wajib ada sebelum truk keluar
-            if (empty($cont->gate_load_at)) {
-                throw ValidationException::withMessages(['gate_load_at' => ['Jam mulai muat belum terisi. Tunggu finishing melakukan action muat, lalu muat ulang halaman.']]);
-            }
+            // jam mulai muat (dari action muat finishing) tidak wajib untuk catat keluar
             $this->requireOutMedia($cont);
             $data['gate_out_at'] = $this->exitTime($cont);
         }
@@ -2185,7 +2182,7 @@ class GateController extends Controller
                     'Pemeriksaan' => $checkTotal ? min(1, count($c->answers ?? []) / $checkTotal) : 1,
                     'Hasil' => ($c->gate_result ?? null) !== null ? 1 : 0, 'Petugas security' => $has($c->in_guard_nrks ?? [])]),
             'muat' => ['Lokasi muat' => $has($c->gate_lokasi ?? ''), 'Negara tujuan' => $has($c->gate_country ?? ''),
-                'Jam buka' => $has($c->gate_open_at ?? ''), 'Jam mulai muat' => $has($c->gate_load_at ?? ''),
+                'Jam buka' => $has($c->gate_open_at ?? ''),   // jam mulai muat opsional, tidak dihitung
                 'Petugas muat' => $has($c->loaders ?? []), 'Petugas security' => $has($c->guards ?? [])],
             'seal' => array_merge(
                 ['Langkah seal' => min(1, count($c->seal_steps ?? []) / max(1, count(self::SEAL_STEPS)))],

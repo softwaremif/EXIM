@@ -2180,7 +2180,7 @@
             const boxes = Array.from(outForm.querySelectorAll('input[name="seal_check[]"]'));
             const done = {
                 load: !outForm.querySelector('[data-stuffing]') || (['gate_lokasi', 'gate_country', 'gate_open_at'].every(filled)
-                    && !outForm.querySelector('[data-load-missing]') && people('gate_loaders') && people('gate_guards')),
+                    && people('gate_loaders') && people('gate_guards')),
                 seal: !!sealPanel && boxes.length > 0 && boxes.every(b => b.checked)
                     && Array.from(sealPanel.querySelectorAll('[data-person] input[type=hidden]')).every(i => i.value.trim() !== '')
                     && (!mediaOf('out_media') || !mediaOf('out_media').missing().length)
@@ -2204,7 +2204,6 @@
             const unsigned = {};
             if (outMedia.some(m => m.busy())) unsigned.general = ['Tunggu upload foto/video dokumentasi selesai.'];
             // urut sesuai halaman: error pertama yang ditampilkan (tab Muat & seal dulu, lalu Gate out)
-            if (outForm.querySelector('[data-load-missing]')) unsigned.gate_load_at = ['Jam mulai muat belum terisi. Tunggu finishing melakukan action muat, lalu muat ulang halaman.'];
             const loadMissing = mediaOf('out_media') ? mediaOf('out_media').missing() : [];
             if (loadMissing.length) unsigned.out_media = loadMissing;
             pads.filter(p => p.empty()).forEach(p => { unsigned['sign_' + p.key] = [`Tanda tangan ${p.label} belum diisi.`]; });

@@ -228,11 +228,13 @@ class ShipplanController extends Controller
             $row->ctn_plan = $pl['plan'] ?? 0;
             $row->ctn_remaining = $pl['remaining'] ?? 0;
             $row->ctn_outside = $pl['outside'] ?? 0;
+            $row->pcs_load = $pl['pcs'] ?? 0;   // qty pcs di-load ke container (SUM pack.pcsp)
             foreach ($row->pos ?? [] as $po) {
-                $x = $pl['pos'][$po->poexportpk] ?? ['plan' => 0, 'loaded' => 0, 'stuffed' => 0];
+                $x = $pl['pos'][$po->poexportpk] ?? ['plan' => 0, 'loaded' => 0, 'stuffed' => 0, 'pcs' => 0];
                 $po->ctn_plan = $x['plan'];
                 $po->ctn_load = $x['loaded'];
                 $po->ctn_stuffed = $x['stuffed'];
+                $po->pcs_load = $x['pcs'] ?? 0;
             }
         }
     }

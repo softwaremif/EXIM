@@ -65,10 +65,12 @@ class StuffingProgress
      *  - loaded  = carton yang sudah di-load EXIM ke container shipment ini (pack.exportpk = shipment, contpk terisi)
      *  - stuffed = dari yang di-load, sudah di-scan masuk container (status 6 / 7)
      *  - remaining = plan yang belum di-load; outside = di-load tapi bukan carton PO shipment ini (di luar plan)
+ *  - pcs     = qty pcs yang di-load ke container shipment ini (SUM pack.pcsp, sama dengan totqty Packing List);
+ *              per PO dari baris carton PO tsb (carton Mix: hanya isi PO itu)
      * 1 carton fisik dihitung 1x (kunci sama dengan forExports); di rincian per PO carton Mix lintas PO ikut
      * terhitung di tiap PO-nya.
      *
-     * @return \Illuminate\Support\Collection exportpk => ['plan', 'loaded', 'stuffed', 'remaining', 'outside', 'pos' => [poexportpk => [plan, loaded, stuffed]]]
+     * @return \Illuminate\Support\Collection exportpk => ['plan', 'loaded', 'stuffed', 'remaining', 'outside', 'pcs', 'pos' => [poexportpk => [plan, loaded, stuffed, pcs]]]
      */
     public static function planForExports($exportpks)
     {
@@ -78,7 +80,7 @@ class StuffingProgress
         }
         $key = fn($po, $op) => mb_strtolower(trim((string) $po)) . '|' . mb_strtolower(trim((string) $op));
         $pos = DB::table('poexport')->whereIn('exportpk', $exportpks->all())->get(['poexportpk', 'exportpk', 'POno', 'OP']);
-        $empty = ['plan' => 0, 'loaded' => 0, 'stuffed' => 0, 'remaining' => 0, 'outside' => 0, 'pos' => []];
+        $empty = ['plan' => 0, 'loaded' => 0, 'stuffed' => 0, 'remaining' => 0, 'outside' => 0, 'pcs' => 0, 'pos' => []];
 
         $packs = DB::connection('mysql_andon')
             ->table('pack')
@@ -113,7 +115,18 @@ class StuffingProgress
             ->get()
             ->groupBy('exportpk');
 
-        return $exportpks->mapWithKeys(function ($exportpk) use ($pos, $packs, $key, $empty, $loadedByExport) {
+        // qty pcs di-load per shipment + PO (bukan DISTINCT: setiap baris pack = isi carton per PO / warna)
+        $pcsRows = DB::connection('mysql_andon')
+            ->table('pack')
+            ->whereIn('exportpk', $exportpks->all())
+            ->whereNotNull('contpk')->where('contpk', '<>', 0)
+            ->groupBy('exportpk', 'POno', 'OP')
+            ->selectRaw('exportpk, POno, OP, SUM(pcsp) AS pcs')
+            ->get()
+            ->groupBy('exportpk');
+
+        return $exportpks->mapWithKeys(function ($exportpk) use ($pos, $packs, $key, $empty, $loadedByExport, $pcsRows) {
+            $pcsMine = $pcsRows->get($exportpk, collect());
             $mine = $pos->where('exportpk', $exportpk);
             $loadedRows = $loadedByExport->get($exportpk, collect());
             $loadedKeys = $loadedRows->pluck('ctn_key')->unique();
@@ -128,6 +141,7 @@ class StuffingProgress
                     'plan'    => $rows->pluck('ctn_key')->unique()->count(),
                     'loaded'  => $loaded->pluck('ctn_key')->unique()->count(),
                     'stuffed' => $loaded->where('stuffed', 1)->pluck('ctn_key')->unique()->count(),
+                    'pcs'     => (int) $pcsMine->filter(fn($r) => $key($r->POno, $r->OP) === $key($p->POno, $p->OP))->sum('pcs'),
                 ];
                 $all = $all->merge($rows);
             }
@@ -138,6 +152,7 @@ class StuffingProgress
                 'stuffed'   => $loadedRows->where('stuffed', 1)->pluck('ctn_key')->unique()->count(),
                 'remaining' => $planKeys->diff($loadedKeys)->count(),   // plan yang belum di-load
                 'outside'   => $loadedKeys->diff($planKeys)->count(),   // di-load tapi bukan dari PO shipment ini
+                'pcs'       => (int) $pcsMine->sum('pcs'),
                 'pos'       => $perPo,
             ]];
         });

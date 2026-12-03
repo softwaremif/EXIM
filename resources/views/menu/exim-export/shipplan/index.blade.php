@@ -871,14 +871,16 @@
         /* sel kolom CARTON: isi boleh turun baris (bawaan easyui nowrap + overflow hidden memotong chip) */
         .sp-grid-wrap td[field="ctn_loaded"] .datagrid-cell { white-space: normal !important; text-overflow: clip !important; padding-right: 14px !important; box-sizing: border-box; }
         .sp-ctn-chip.is-warn { background: #FFF4E5; color: #B54708; }
+        /* qty pcs yang di-load ke container (SUM pack.pcsp), kolom Qty Load */
+        .sp-pcs-load { font-weight: 700; color: #101828; }
         .sp-ctn-chip.is-bad { background: #FEF3F2; color: #B42318; }
         .sp-ctn-done .sp-ctn-head b { color: #12A150; }
         .sp-ctn-left { font-weight: 700; color: #B54708; }
         .sp-ctn-loadbtn { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 6px; background: #2F6FED; color: #fff !important; font-size: .72rem; font-weight: 600; text-decoration: none; }
         .sp-ctn-loadbtn:hover { background: #1F57C3; }
-        /* rincian PO: 12 kolom -> tabel punya lebar minimum, OP / Style tidak tergencet; geser ke samping kalau sempit */
+        /* rincian PO: 13 kolom -> tabel punya lebar minimum, OP / Style tidak tergencet; geser ke samping kalau sempit */
         .sp-grid-wrap .sp-po-detail { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-        .sp-grid-wrap .sp-po-table { min-width: 1080px; }
+        .sp-grid-wrap .sp-po-table { min-width: 1180px; }
         .sp-grid-wrap .sp-po-table th:nth-child(3), .sp-grid-wrap .sp-po-table td:nth-child(3) { min-width: 240px; }
 
         /* ===== list shipment plan responsif: <= 1199px tiap baris jadi card berlabel, <= 575px dua kolom ===== */
@@ -920,7 +922,8 @@
             .sp-grid-wrap td[field="contdate"] .datagrid-cell::before { content: "ECA"; }
             .sp-grid-wrap td[field="exdate"] .datagrid-cell::before { content: "Ex-Factory deadline"; }
             .sp-grid-wrap td[field="closetime"] .datagrid-cell::before { content: "Closing due"; }
-            .sp-grid-wrap td[field="qty"] .datagrid-cell::before { content: "Qty (pcs)"; }
+            .sp-grid-wrap td[field="qty"] .datagrid-cell::before { content: "Qty order (pcs)"; }
+            .sp-grid-wrap td[field="pcs_load"] .datagrid-cell::before { content: "Qty load (pcs)"; }
             .sp-grid-wrap td[field="type"] .datagrid-cell::before { content: "Container type"; }
             .sp-grid-wrap td[field="vassal"] .datagrid-cell::before { content: "Shipment method"; }
             .sp-grid-wrap td[field="mif"] .datagrid-cell::before { content: "Factory"; }
@@ -3121,6 +3124,7 @@
                             <td>${formatPoActions(p)}</td>
                             <td>${formatOrderInfo2(p.ordno, p)}</td>
                             <td class="text-center">${formatQty(p.qty, p)}</td>
+                            <td class="text-center">${Number(p.pcs_load || 0) ? `<span class="sp-pcs-load">${formatQty(p.pcs_load, p)}</span>` : '<span class="sp-date-empty">0</span>'}</td>
                             <td class="text-center">${p.po_gac ? `<span class="sp-cell-date">${formatDate(p.po_gac)}</span>` : `<span class="sp-cell-date sp-date-empty">-</span>`}</td>
                             <td class="text-center"><span class="sp-cell-mono">${p.invs ? escapeHtml(p.invs) : '-'}</span></td>
                             <td class="text-center"><span class="sp-cell-mono">${p.pebno ? escapeHtml(p.pebno) : '-'}</span></td>
@@ -3147,7 +3151,8 @@
                                     </th>
                                     <th style="width:90px"></th>
                                     <th>OP / Style</th>
-                                    <th style="width:110px" class="text-center">Qty (PCS)</th>
+                                    <th style="width:120px" class="text-center">Qty Order (PCS)</th>
+                                    <th style="width:120px" class="text-center" title="Total qty pcs PO ini yang di-load ke truk / container">Qty Load (PCS)</th>
                                     <th style="width:130px" class="text-center">Buyer Ex-Factory</th>
                                     <th style="width:150px" class="text-center">INV No</th>
                                     <th style="width:150px" class="text-center">PEB No</th>
@@ -3158,7 +3163,7 @@
                                     <th style="width:140px" class="text-center">Belum di-load</th>
                                 </tr>
                             </thead>
-                            <tbody>${body || '<tr><td colspan="12" class="text-center text-muted">Tidak ada PO</td></tr>'}</tbody>
+                            <tbody>${body || '<tr><td colspan="13" class="text-center text-muted">Tidak ada PO</td></tr>'}</tbody>
                         </table>
                     </div>
                 `;
@@ -3238,6 +3243,7 @@
                 const stuffed = Number(row.ctn_loaded || 0);
                 const remaining = Number(row.ctn_remaining || 0);
                 const outside = Number(row.ctn_outside || 0);
+                const pcs = Number(row.pcs_load || 0);
                 const fmt = n => n.toLocaleString('en-US');
 
                 if (plan === 0 && load === 0) {
@@ -3252,7 +3258,7 @@
                     + (outside > 0 ? `<span class="sp-ctn-chip is-bad" title="Di-load dari PO yang tidak ada di shipment ini"><i class="bi bi-x-octagon"></i> ${fmt(outside)} di luar plan</span>` : '');
 
                 return `
-                    <div class="sp-ctn sp-ctn-${level}" title="Plan ${fmt(plan)} · di-load ${fmt(load)} · stuffing ${fmt(stuffed)}">
+                    <div class="sp-ctn sp-ctn-${level}" title="Plan ${fmt(plan)} · di-load ${fmt(load)} · stuffing ${fmt(stuffed)} · ${fmt(pcs)} pcs di-load">
                         <div class="sp-ctn-head"><b>${fmt(load)}</b> / ${fmt(plan)} <span>di-load</span></div>
                         <div class="sp-ctn-track"><i class="is-stuff" style="width:${pctStuff}%"></i><i class="is-load" style="width:${pctLoad}%"></i></div>
                         <div class="sp-ctn-foot">${chips}<span class="sp-ctn-stuff">stuffing ${fmt(stuffed)}${load ? ` (${stuffPct}%)` : ''}</span></div>
@@ -3436,10 +3442,18 @@
                             // },
                             {
                                 field: 'qty',
-                                title: 'Qty<br>(PCS)',
+                                title: 'Qty Order<br>(PCS)',
                                 width: 100,
                                 align: 'center',
                                 formatter: formatQty,
+                            },
+                            {
+                                // qty pcs yang di-load ke container (SUM pack.pcsp, StuffingProgress::planForExports)
+                                field: 'pcs_load',
+                                title: '<span class="sp-th-tip" data-tip="Total qty pcs yang sudah di-load EXIM ke truk / container">Qty Load<br>(PCS)</span>',
+                                width: 100,
+                                align: 'center',
+                                formatter: (v, row) => Number(v || 0) ? `<span class="sp-pcs-load">${formatQty(v, row)}</span>` : '<span class="sp-date-empty">0</span>',
                             },
                             // {
                             //     field: 'pebno',

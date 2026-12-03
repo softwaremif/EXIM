@@ -25,14 +25,14 @@
     <div class="sg-grid2">
         @include('menu.exim-export.security.partials.time-field', ['name' => 'gate_open_at', 'label' => 'Jam buka container', 'value' => $s->gate_open_at, 'required' => true])
         {{-- jam mulai muat tidak diinput security: terisi otomatis saat finishing melakukan action muat (Api\ShipplanController::updateShipment) --}}
-        <div class="sg-field" data-field="gate_load_at" @unless ($s->gate_load_at) data-load-missing @endunless>
-            <span class="sg-label">Jam mulai muat <span class="sg-req">*</span></span>
+        <div class="sg-field" data-field="gate_load_at">
+            <span class="sg-label">Jam mulai muat <small class="sg-upload__opt">opsional</small></span>
             @if ($s->gate_load_at)
                 <span class="sg-readonly">{{ \Carbon\Carbon::parse($s->gate_load_at)->isoFormat('HH:mm · D MMM YYYY') }}</span>
                 <span class="sg-hint">Otomatis dari finishing saat mulai muat.</span>
             @else
                 <span class="sg-readonly is-empty">Belum mulai muat</span>
-                <span class="sg-hint">Terisi otomatis saat finishing melakukan action muat. Wajib terisi sebelum Catat keluar.</span>
+                <span class="sg-hint">Terisi otomatis saat finishing melakukan action muat. Tidak wajib untuk Catat keluar.</span>
             @endif
         </div>
     </div>
