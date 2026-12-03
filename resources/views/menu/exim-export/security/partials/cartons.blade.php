@@ -176,11 +176,11 @@
 <section class="sg-section" id="ckSection" @isset($panel) data-panel="{{ $panel }}" role="tabpanel" @endisset data-url="{{ route('security.gate.cartons', $ck->contpk) }}"
     data-check-url="{{ route('security.gate.cartons.check', $ck->contpk) }}" data-detail-url="{{ route('security.gate.cartons.detail', $ck->contpk) }}">
     @if ($ckSps->isNotEmpty())
-        {{-- pindah SP memuat ulang halaman; ?sp= membuka tab Muat (done.blade.php data-start-tab) --}}
+        {{-- pindah SP memuat ulang halaman; ?sp= membuka tab Muat (done.blade.php data-start-tab; mode edit: tetap edit, tab Muat) --}}
         <nav class="sg-chips sg-chips--wrap" aria-label="Pilih shipment untuk centang carton">
             @foreach ($ckSps as $m)
                 <a class="sg-chip {{ $m->contpk == $ck->contpk ? 'is-active' : '' }}"
-                    href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $s->contpk, 'sp' => $m->contpk])) }}">
+                    href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $s->contpk, 'sp' => $m->contpk, 'edit' => !empty($editing) ? 1 : null])) }}">
                     {{ $m->idship }} <span class="sg-chip__count">{{ $m->buyer }}</span>
                 </a>
             @endforeach
@@ -830,5 +830,36 @@
     // stuffing / centang dari HP security lain. Dilewati selagi menyimpan; load() sudah anti dobel.
     window.sgCartonsReload = () => { if (!busy) load(); };
     load();
+})();
+
+// Pilih SP (truk LCL / container gabungan) memuat ulang halaman: posisi scroll panel detail (tablet) / halaman (HP)
+// disimpan saat chip SP diketuk lalu dipulihkan setelah halaman baru siap, supaya tidak naik ke atas.
+(function () {
+    const KEY = 'sg-ck-sp-scroll';
+    const pane = () => document.querySelector('.sg-split__detail');
+    const contpk = @json((int) $s->contpk);
+    document.querySelectorAll('#ckSection .sg-chips a.sg-chip').forEach(a => a.addEventListener('click', () => {
+        const p = pane();
+        try { sessionStorage.setItem(KEY, JSON.stringify({ contpk, pane: p ? p.scrollTop : 0, win: window.scrollY, at: Date.now() })); } catch (e) {}
+        // tanda langsung SP yang dipilih sambil halaman dimuat
+        a.parentNode.querySelectorAll('.sg-chip').forEach(c => c.classList.toggle('is-active', c === a));
+    }));
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); sessionStorage.removeItem(KEY); } catch (e) {}
+    if (!saved || saved.contpk !== contpk || Date.now() - saved.at > 30000) return;
+    let userScrolled = false;
+    const apply = () => {
+        if (userScrolled) return;
+        const p = pane();
+        if (p) p.scrollTop = saved.pane || 0;
+        window.scrollTo(0, saved.win || 0);
+    };
+    // setelah semua skrip halaman jalan (tab Muat dibuka skrip utama), lalu sekali lagi saat gambar / data selesai
+    document.addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => {
+        apply();
+        const mark = () => { userScrolled = true; };
+        ['wheel', 'touchmove', 'keydown'].forEach(t => window.addEventListener(t, mark, { once: true, passive: true }));
+    }));
+    window.addEventListener('load', () => requestAnimationFrame(apply));
 })();
 </script>

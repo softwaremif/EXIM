@@ -2784,7 +2784,8 @@
     });
     form.addEventListener('change', syncAll);
     syncAll();
-    showTab('container', false);
+    // pindah SP centang carton (?sp=, partials/cartons) di mode edit: langsung kembali ke tab Muat
+    showTab(new URLSearchParams(location.search).has('sp') && tabNames.includes('load') ? 'load' : 'container', false);
 
     function fields() {
         const fd = new FormData();
