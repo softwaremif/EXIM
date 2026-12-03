@@ -31,7 +31,7 @@
                 @if ($people)
                     <ol class="sg-people__view">
                         @foreach ($people as $p)
-                            <li>{{ $p['nama'] }} <span class="sg-person__sub">{{ \App\Http\Controllers\Security\GateController::personMeta($p) }}</span></li>
+                            <li>@include('menu.exim-export.security.partials.person-view', ['p' => $p])</li>
                         @endforeach
                     </ol>
                 @else
@@ -44,9 +44,10 @@
         <dt>Tiba di {{ $s->port_name ?: 'pelabuhan / bandara' }}</dt><dd>{{ $s->gate_port_at ? $fmt($s->gate_port_at) : 'Belum diisi' }}</dd>
         <dt>Pengawal dari MIF</dt>
         <dd>
-            {{ $s->escort->nama ?? '-' }}
             @if ($s->escort)
-                <span class="sg-person__sub">NRK <span class="sg-mono">{{ $s->escort->karid }}</span>{{ $s->escort->depnm ? ' · ' . $s->escort->depnm : '' }}</span>
+                @include('menu.exim-export.security.partials.person-view', ['p' => $s->escort])
+            @else
+                -
             @endif
         </dd>
         <dt>Foto tanggal</dt><dd>{{ $tanggal ? \Carbon\Carbon::parse($tanggal)->isoFormat('D MMM YYYY') : '-' }}</dd>

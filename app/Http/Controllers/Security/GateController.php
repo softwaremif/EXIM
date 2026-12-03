@@ -374,6 +374,7 @@ class GateController extends Controller
             $selected->arrive_guard = $selected->arrive_guard_nrk ? ($this->guardList([$selected->arrive_guard_nrk])[0] ?? null) : null;
             $selected->stuffing = $doorsReady && $selected->arrived_at ? $this->stuffingState($selected) : null;
             $this->stuffingInfo($selected);
+            $selected->people_foto = $this->selectedPeoplePhotos($selected);   // foto petugas di daftar / slot (person-avatar)
             $selected->editor = !empty($selected->gate_edit_userpk)
                 ? DB::connection('mysql_akses')->table('user')->where('userpk', $selected->gate_edit_userpk)->value('login')
                 : null;
@@ -1071,6 +1072,7 @@ class GateController extends Controller
             'depnm' => $emp->depnm,
             'src'   => $emp->src,
             'token' => ($emp->src === 'hl' ? 'hl:' : '') . $emp->karid,
+            'foto'  => $emp->foto ?? null,   // URL foto HRD (null: harian lepas / tanpa foto)
         ];
     }
 
@@ -2057,7 +2059,131 @@ class GateController extends Controller
     {
         return DB::connection($conn)->table('kar')
             ->leftJoin('dep', 'dep.deppk', '=', 'kar.deppk')
-            ->select('kar.karid', 'kar.nama', 'kar.aktif', 'dep.depnm');
+            ->select('kar.karid', 'kar.nama', 'kar.aktif', 'kar.fotoweb', 'dep.depnm');
+    }
+
+    /**
+     * URL foto karyawan untuk browser: lewat server ini (employeePhoto) supaya foto dirapikan (putaran EXIF, ukuran kecil)
+     * dan tablet tidak perlu menjangkau server HRD. ?v= berubah kalau file foto HRD diganti (cache browser).
+     * Gagal dimuat -> inisial nama (partials/person-avatar).
+     */
+    public static function hrdPhotoUrl($karid, ?string $fotoweb): ?string
+    {
+        if ((string) $karid === '' || !ctype_digit((string) $karid)) {
+            return null;
+        }
+        return route('security.gate.employee.photo', ['karid' => $karid, 'v' => substr(md5((string) $fotoweb), 0, 8)]);
+    }
+
+    /**
+     * Sumber foto di aplikasi HRD (config services.hrd.url), pola sama dengan production_Live:
+     * kar.fotoweb "../upload/foto/FOTO_x.jpg" -> {HRD}/upload/foto/FOTO_x.jpg; selain itu -> {HRD}/view/tampil.php?id=
+     * (foto di kolom kar.foto).
+     */
+    protected static function hrdPhotoSource($karid, ?string $fotoweb): ?string
+    {
+        // bawaan dipakai kalau config sudah di-cache sebelum key services.hrd ada (jalankan ulang php artisan config:cache)
+        $base = rtrim((string) config('services.hrd.url', 'http://192.168.0.22/HRD'), '/');
+        $fotoweb = trim((string) $fotoweb);
+        if ($base === '' || (string) $karid === '') {
+            return null;
+        }
+        if (Str::startsWith($fotoweb, '..')) {
+            $path = ltrim(substr($fotoweb, 2), '/');
+            return $base . '/' . implode('/', array_map('rawurlencode', explode('/', $path)));
+        }
+        return $base . '/view/tampil.php?id=' . rawurlencode((string) $karid);
+    }
+
+    /**
+     * GET security/gate/employee/{karid}/photo : foto karyawan HRD yang sudah dirapikan, maks 320 px, JPEG.
+     * Putaran: foto ID selalu potret. Tag EXIF putar 90 derajat (6 / 8) hanya diikuti kalau gambar masih mendatar (foto
+     * kamera asli); gambar yang sudah tegak tapi masih membawa tag basi (hasil resize HRD) tidak diputar -- browser
+     * selalu mengikuti tag EXIF untuk gambar dari server lain, makanya dirapikan di sini. Disimpan di storage 1 hari.
+     */
+    public function employeePhoto($karid)
+    {
+        $fotoweb = DB::connection('mysql_hrd')->table('kar')->where('karid', $karid)->value('fotoweb');
+        $src = self::hrdPhotoSource($karid, $fotoweb);
+        abort_unless($src, 404);
+        $dir = storage_path('app/hrd-photo');
+        $file = $dir . '/' . $karid . '-' . substr(md5($src), 0, 10) . '.jpg';
+        $headers = ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=86400'];
+        if (is_file($file) && filemtime($file) > time() - 86400) {
+            return response()->file($file, $headers);
+        }
+
+        try {
+            $res = \Illuminate\Support\Facades\Http::timeout(10)->get($src);
+            $bytes = $res->successful() ? $res->body() : '';
+            $img = $bytes !== '' ? @imagecreatefromstring($bytes) : false;
+        } catch (\Throwable $e) {
+            $img = false;
+        }
+        abort_unless($img, 404);
+
+        $orientation = 0;
+        if (function_exists('exif_read_data') && strncmp($bytes, "\xFF\xD8", 2) === 0) {
+            $exif = @exif_read_data('data://image/jpeg;base64,' . base64_encode($bytes));
+            $orientation = (int) ($exif['Orientation'] ?? 0);
+        }
+        $landscape = imagesx($img) > imagesy($img);
+        $angle = $orientation === 3 ? 180 : (($orientation === 6 && $landscape) ? 270 : (($orientation === 8 && $landscape) ? 90 : 0));
+        if ($angle) {
+            $img = imagerotate($img, $angle, 0);
+        }
+
+        $w = imagesx($img);
+        $h = imagesy($img);
+        $scale = min(1, 320 / max($w, $h));
+        if ($scale < 1) {
+            $small = imagecreatetruecolor((int) round($w * $scale), (int) round($h * $scale));
+            imagecopyresampled($small, $img, 0, 0, 0, 0, imagesx($small), imagesy($small), $w, $h);
+            imagedestroy($img);
+            $img = $small;
+        }
+        ob_start();
+        imagejpeg($img, null, 82);
+        $jpeg = ob_get_clean();
+        imagedestroy($img);
+        try {
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0775, true);
+            }
+            @file_put_contents($file, $jpeg);
+        } catch (\Throwable $e) {
+        }
+        return response($jpeg, 200, $headers);
+    }
+
+    /**
+     * Foto petugas yang sudah tersimpan di container terpilih (muat, security, gate in / out, seal, pengawal):
+     * satu query HRD untuk semua NRK -> [karid => url]. Karyawan harian lepas tanpa foto (inisial).
+     */
+    protected function selectedPeoplePhotos($c): array
+    {
+        $karids = [];
+        $add = function ($p) use (&$karids) {
+            $p = (array) $p;
+            if (!empty($p['karid']) && ($p['src'] ?? 'hrd') !== 'hl') {
+                $karids[] = (string) $p['karid'];
+            }
+        };
+        foreach (['loaders', 'guards', 'in_guards', 'out_guards'] as $k) {
+            foreach ((array) ($c->$k ?? []) as $p) $add($p);
+        }
+        foreach ((array) ($c->seal_people ?? []) as $p) if ($p) $add($p);
+        foreach (['escort', 'arrive_guard'] as $k) if (!empty($c->$k)) $add($c->$k);
+        if (!$karids) {
+            return [];
+        }
+        try {
+            return DB::connection('mysql_hrd')->table('kar')->whereIn('karid', array_values(array_unique($karids)))
+                ->get(['karid', 'fotoweb'])
+                ->mapWithKeys(fn($e) => [$e->karid => self::hrdPhotoUrl($e->karid, $e->fotoweb)])->filter()->all();
+        } catch (\Throwable $e) {
+            return [];   // HRD tidak bisa diakses: inisial saja
+        }
     }
 
     protected function employeeRow($e, string $src): object
@@ -2069,6 +2195,7 @@ class GateController extends Controller
             'depnm'  => $clean($e->depnm),
             'active' => (int) $e->aktif === 0,
             'src'    => $src,
+            'foto'   => $src === 'hrd' ? self::hrdPhotoUrl($e->karid, $e->fotoweb ?? null) : null,
         ];
     }
 

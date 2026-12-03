@@ -185,10 +185,8 @@
             @if ($s->arrive_guard_nrk)
                 {{-- security yang menyatakan container datang (tombol Catat jam tiba) --}}
                 <dt>Pencatat jam tiba</dt>
-                <dd>{{ $s->arrive_guard['nama'] ?? 'NRK ' . $s->arrive_guard_nrk }}
-                    @if ($s->arrive_guard)<span class="sg-person__sub">{{ \App\Http\Controllers\Security\GateController::personMeta($s->arrive_guard) }}</span>@endif
-                    @if ($s->arrive_at)<span class="sg-person__sub">Jam tiba {{ $s->arrive_at->isoFormat('HH:mm, D MMM') }}</span>@endif
-                </dd>
+                <dd>@include('menu.exim-export.security.partials.person-view', ['p' => $s->arrive_guard ?: ['karid' => $s->arrive_guard_nrk],
+                    'sub' => $s->arrive_at ? 'Jam tiba ' . $s->arrive_at->isoFormat('HH:mm, D MMM') : null])</dd>
             @endif
             @if ($inGuardsReady ?? false)
                 <dt>Petugas security</dt>
@@ -196,7 +194,7 @@
                     @if ($s->in_guards)
                         <ol class="sg-people__view">
                             @foreach ($s->in_guards as $p)
-                                <li>{{ $p['nama'] }} <span class="sg-person__sub">{{ \App\Http\Controllers\Security\GateController::personMeta($p) }}</span></li>
+                                <li>@include('menu.exim-export.security.partials.person-view', ['p' => $p])</li>
                             @endforeach
                         </ol>
                     @else

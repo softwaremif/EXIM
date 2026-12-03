@@ -45,9 +45,10 @@
                     @php $p = $s->seal_people[$col] ?? null; @endphp
                     <dt>{{ $label }}</dt>
                     <dd>
-                        {{ $p->nama ?? '-' }}
-                        @if ($p && $p->karid)
-                            <span class="sg-person__sub">NRK <span class="sg-mono">{{ $p->karid }}</span>{{ $p->depnm ? ' · ' . $p->depnm : '' }}</span>
+                        @if ($p)
+                            @include('menu.exim-export.security.partials.person-view', ['p' => $p])
+                        @else
+                            -
                         @endif
                     </dd>
                 @endforeach
@@ -110,7 +111,7 @@
             <h2 class="sg-section__title">Petugas security gate out</h2>
             <ol class="sg-people__view">
                 @foreach ($s->out_guards as $p)
-                    <li>{{ $p['nama'] }} <span class="sg-person__sub">{{ \App\Http\Controllers\Security\GateController::personMeta($p) }}</span></li>
+                    <li>@include('menu.exim-export.security.partials.person-view', ['p' => $p])</li>
                 @endforeach
             </ol>
         </section>

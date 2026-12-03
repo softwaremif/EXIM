@@ -36,6 +36,11 @@ return [
         'sample_base'     => env('SAMPLE_FOTO_BASE_URL', 'http://192.168.0.22/SOM/public/foto'),
     ],
 
+    // aplikasi HRD (SPL): foto karyawan kar.fotoweb "../upload/foto/..." dibuka dari sini (sama dengan production_Live APP_HRD)
+    'hrd' => [
+        'url' => env('APP_HRD', 'http://192.168.0.22/HRD'),
+    ],
+
     'packing' => [
         'url' => env('PACKING_API_URL', 'http://192.168.0.22/finishing-packing'),
         // wajib dikirim ke API Packing List (header X-Api-Key) -- lihat Http::packing()

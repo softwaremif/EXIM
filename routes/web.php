@@ -123,6 +123,7 @@ Route::middleware(['check'])->group(function () {
     // dokumen cetak dibuka dari aplikasi Security Gate: alamat di dalam security/gate supaya tidak pindah ke Chrome
     Route::get('/security/gate/{contpk}/dokumen/{doc}', [GateDocController::class, 'show'])->where('doc', 'checklist|stuffing|pengiriman')->name('security.gate.doc');
     Route::get('/security/gate/employee/search', [GateController::class, 'employeeSearch'])->name('security.gate.employee.search');
+    Route::get('/security/gate/employee/{karid}/photo', [GateController::class, 'employeePhoto'])->where('karid', '[0-9]{1,10}')->name('security.gate.employee.photo');
     // kalender ETA container (ikon kalender di header security gate)
     Route::get('/security/gate/calendar', [GateCalendarController::class, 'calendar'])->name('security.gate.calendar');
     Route::get('/security/gate/calendar/data', [GateCalendarController::class, 'data'])->name('security.gate.calendar.data');

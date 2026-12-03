@@ -12,7 +12,11 @@
     <span class="sg-label" id="lbl-{{ $name }}">{{ $label }} @if ($required ?? true)<span class="sg-req">*</span>@endif</span>
     <div class="sg-person {{ $nrk ? 'is-filled' : '' }}" data-person data-label="{{ $label }}">
         <input type="hidden" name="{{ $name }}" value="{{ $nrk }}">
-        <span class="sg-person__icon">@include('menu.exim-export.security.partials.icon', ['name' => $nrk ? 'check' : 'id'])</span>
+        {{-- terisi: foto HRD (inisial kalau tanpa foto); kosong: ikon ID card --}}
+        @if ($nrk)
+            @include('menu.exim-export.security.partials.person-avatar', ['nama' => $person->nama ?? '', 'foto' => $person->foto ?? ($s->people_foto[$nrk] ?? null)])
+        @endif
+        <span class="sg-person__icon" @if ($nrk) hidden @endif>@include('menu.exim-export.security.partials.icon', ['name' => 'id'])</span>
         <span class="sg-person__body" aria-live="polite">
             <strong data-person-name>{{ $person->nama ?? 'Belum dipilih' }}</strong>
             <small data-person-meta>{{ $meta }}</small>

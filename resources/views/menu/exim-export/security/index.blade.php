@@ -2323,6 +2323,25 @@
             count.classList.toggle('is-done', n > 0);
             list.querySelector('[data-people-add]').hidden = n >= parseInt(list.dataset.max, 10);
         }
+        // foto HRD hasil scan (emp.foto) + inisial cadangan; markup sama dengan partials/person-avatar
+        function personAvatar(emp) {
+            const span = document.createElement('span');
+            span.className = 'sg-avatar' + (emp.foto ? '' : ' is-broken');
+            span.setAttribute('aria-hidden', 'true');
+            if (emp.foto) {
+                const img = document.createElement('img');
+                img.alt = '';
+                img.referrerPolicy = 'no-referrer';
+                img.onerror = () => span.classList.add('is-broken');
+                img.src = emp.foto;
+                span.appendChild(img);
+            }
+            const ini = document.createElement('span');
+            ini.className = 'sg-avatar__initials';
+            ini.textContent = String(emp.nama || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
+            span.appendChild(ini);
+            return span;
+        }
         function addPerson(list, emp) {
             const inputs = Array.from(list.querySelectorAll('input[type=hidden]'));
             const token = emp.token || emp.karid;
@@ -2337,6 +2356,7 @@
             input.value = token;
             li.querySelector('strong').textContent = emp.nama;
             li.querySelector('small').textContent = personMeta(emp);
+            input.after(personAvatar(emp));
             li.querySelector('button').setAttribute('aria-label', 'Hapus ' + emp.nama);
             list.querySelector('[data-people-list]').appendChild(li);
             syncPeople(list);
@@ -2353,7 +2373,11 @@
             el.querySelector('[data-person-name]').textContent = emp.nama;
             el.querySelector('[data-person-meta]').textContent = 'NRK ' + emp.karid + (emp.depnm ? ' · ' + emp.depnm : '');
             el.querySelector('[data-person-btn]').textContent = 'Ganti';
-            el.querySelector('.sg-person__icon').innerHTML = document.querySelector('[data-icon-check]').innerHTML;
+            // foto HRD menggantikan ikon ID card (scan ulang: foto lama diganti)
+            el.querySelectorAll('.sg-avatar').forEach(a => a.remove());
+            const icon = el.querySelector('.sg-person__icon');
+            icon.hidden = true;
+            icon.before(personAvatar(emp));
             el.classList.add('is-filled');
             const field = el.closest('.sg-field');
             field.classList.remove('is-error');
