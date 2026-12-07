@@ -111,6 +111,10 @@ class GateController extends Controller
      * Selama kolom belum ada, bagian petugas security di Gate In tidak ditampilkan.
      */
     const IN_GUARDS_COLUMN = 'gatein_guard';
+    // catatan umum pemeriksaan (paling bawah tab Pemeriksaan), opsional; kolom terpisah supaya gate in tetap jalan
+    // walau kolom belum dibuat: ALTER TABLE cont ADD COLUMN gate_check_note TEXT NULL AFTER gate_result_note;
+    const CHECK_NOTE_COLUMN = 'gate_check_note';
+    const CHECK_NOTE_MAX = 1000;
     // petugas security saat gate out (scan ID card / cari, HRD, maks MAX_GUARDS), wajib saat Catat keluar.
     // Kolom cont.gateout_guard varchar(100), isi daftar NRK seperti gatein_guard. Selama kolom belum ada, tidak ditampilkan.
     const OUT_GUARDS_COLUMN = 'gateout_guard';
@@ -416,6 +420,7 @@ class GateController extends Controller
             'maxLoaders' => self::MAX_LOADERS,
             'maxGuards'  => self::MAX_GUARDS,
             'inGuardsReady' => $this->inGuardsReady(),
+            'checkNoteReady' => $this->checkNoteReady(),
             'outGuardsReady' => $this->outGuardsReady(),
             'arriveReady' => $this->arriveReady(),
             'suggest'    => $selected && $ready ? $this->suggestions() : [],
@@ -1321,6 +1326,12 @@ class GateController extends Controller
             && self::cached('gate:history-table', fn() => Schema::hasTable(self::HISTORY_TABLE)));
     }
 
+    // catatan pemeriksaan (kolom gate_check_note, lihat CHECK_NOTE_COLUMN)
+    protected function checkNoteReady(): bool
+    {
+        return in_array(self::CHECK_NOTE_COLUMN, $this->contColumns(), true);
+    }
+
     // petugas security saat gate in (kolom gatein_guard, lihat IN_GUARDS_COLUMN)
     protected function inGuardsReady(): bool
     {
@@ -1512,7 +1523,7 @@ class GateController extends Controller
         ];
         // kolom gate yang sudah ada tetap diambil walau belum lengkap ($ready false),
         // supaya status keluar / ditolak di daftar tetap benar
-        foreach (array_intersect(array_merge(self::GATE_COLUMNS, self::EDIT_COLUMNS, [self::SIGN_COLUMN, self::OUT_MEDIA_COLUMN, self::IN_GUARDS_COLUMN, self::OUT_GUARDS_COLUMN, self::ARRIVE_COLUMN, self::ARRIVE_GUARD_COLUMN], self::STUFF_COLUMNS), $this->contColumns()) as $col) {
+        foreach (array_intersect(array_merge(self::GATE_COLUMNS, self::EDIT_COLUMNS, [self::SIGN_COLUMN, self::OUT_MEDIA_COLUMN, self::IN_GUARDS_COLUMN, self::OUT_GUARDS_COLUMN, self::ARRIVE_COLUMN, self::ARRIVE_GUARD_COLUMN, self::CHECK_NOTE_COLUMN], self::STUFF_COLUMNS), $this->contColumns()) as $col) {
             $cols[] = 'cont.' . $col;
         }
         if ($this->tripReady()) {
@@ -2929,6 +2940,12 @@ class GateController extends Controller
             'gate_result_note' => $text('gate_result_note'),
         ];
         // petugas security saat gate in (wajib saat simpan pemeriksaan, kalau kolomnya sudah ada)
+        // catatan pemeriksaan: tidak wajib
+        if ($this->checkNoteReady() && $request->has(self::CHECK_NOTE_COLUMN)) {
+            $note = $request->validate([self::CHECK_NOTE_COLUMN => 'nullable|string|max:' . self::CHECK_NOTE_MAX],
+                [self::CHECK_NOTE_COLUMN . '.max' => 'Catatan pemeriksaan maksimal ' . self::CHECK_NOTE_MAX . ' karakter.'])[self::CHECK_NOTE_COLUMN] ?? null;
+            $data[self::CHECK_NOTE_COLUMN] = $note !== null && trim($note) !== '' ? trim(preg_replace("/\r\n?/", "\n", $note)) : null;
+        }
         if ($this->inGuardsReady()) {
             $data[self::IN_GUARDS_COLUMN] = $this->validateGuards($request, 'gate_in_guards', $guardsRequired);
         }

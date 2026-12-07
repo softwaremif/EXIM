@@ -26,7 +26,7 @@ class LclTrip
     public static function truckColumns(): array
     {
         $cols = array_diff(array_merge(['actcontdate'], GateController::GATE_COLUMNS, GateController::EDIT_COLUMNS,
-            [GateController::SIGN_COLUMN, GateController::OUT_MEDIA_COLUMN, GateController::IN_GUARDS_COLUMN,
+            [GateController::SIGN_COLUMN, GateController::OUT_MEDIA_COLUMN, GateController::IN_GUARDS_COLUMN, GateController::CHECK_NOTE_COLUMN,
                 GateController::OUT_GUARDS_COLUMN, GateController::ARRIVE_COLUMN, GateController::ARRIVE_GUARD_COLUMN,
                 GateController::ARRIVE_MIF_COLUMN], GateController::STUFF_COLUMNS),
             ['gate_transporter']);

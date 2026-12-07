@@ -74,6 +74,9 @@
     @if ($rejected && $s->gate_result_note)
         <p>Alasan: <strong>{{ $s->gate_result_note }}</strong></p>
     @endif
+    @if (!empty($s->gate_check_note))
+        <p>Catatan: <strong style="white-space:pre-line">{{ $s->gate_check_note }}</strong></p>
+    @endif
     @if ($s->issues)
         <p class="sub">{{ count($s->issues) }} temuan, lihat baris yang diberi warna dan catatannya.</p>
     @endif

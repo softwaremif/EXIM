@@ -2818,6 +2818,7 @@
             if (form.elements[n]) fd.append(n, n === 'gate_result_note' && val('gate_result') !== '0' ? '' : val(n));
         });
         fd.append('checklist', checklistJson());
+        if (form.elements.gate_check_note) fd.append('gate_check_note', form.elements.gate_check_note.value);
         form.querySelectorAll('input[name="gate_in_guards[]"]').forEach(i => fd.append(i.name, i.value));
         // data seal & muat: tab Seal / Muat di mode edit (process-input)
         ['gate_seal_receiver_nrk', 'gate_seal_installer_nrk', 'gate_seal_supervisor_nrk', 'gate_seal_inspector_nrk'].forEach(n => {

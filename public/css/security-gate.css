@@ -922,3 +922,8 @@ a.sg-step__label { color: inherit; text-decoration: none; }
 .sg-pview__name { font-weight: 600; overflow-wrap: anywhere; }
 .sg-people__view li { padding: 2px 0; }
 .sg-people__view li::marker { font: 600 13px var(--font-mono); color: var(--ink-muted); }
+/* catatan pemeriksaan (tab Pemeriksaan, kolom gate_check_note) */
+.sg-textarea { min-height: 96px; padding-top: var(--space-3); padding-bottom: var(--space-3); line-height: 22px; resize: vertical; font-family: var(--font-sans); }
+.sg-check-note { margin-top: var(--space-3); padding: var(--space-3) var(--space-4); border-left: 3px solid var(--info); border-radius: var(--radius-sm); background: var(--info-soft); }
+.sg-check-note strong { display: block; font-size: 13px; color: var(--info); }
+.sg-check-note p { margin: 2px 0 0; white-space: pre-line; overflow-wrap: anywhere; }

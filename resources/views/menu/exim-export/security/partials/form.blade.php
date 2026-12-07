@@ -372,6 +372,19 @@
         @foreach ($checklist as $key => $section)
             @include('menu.exim-export.security.partials.checklist', ['key' => $key, 'section' => $section, 'answers' => $s->answers])
         @endforeach
+        {{-- catatan umum pemeriksaan (kolom gate_check_note, tidak wajib; tampil kalau kolomnya sudah ada) --}}
+        @if ($checkNoteReady ?? false)
+            <section class="sg-section" id="sec-check-note">
+                <h2 class="sg-section__title">Catatan</h2>
+                <div class="sg-field" data-field="gate_check_note">
+                    <label class="sg-label" for="gate_check_note">Catatan pemeriksaan <span class="sg-hint" style="display:inline">(tidak wajib)</span></label>
+                    <textarea class="sg-input sg-textarea" id="gate_check_note" name="gate_check_note" rows="3"
+                        maxlength="{{ \App\Http\Controllers\Security\GateController::CHECK_NOTE_MAX }}"
+                        placeholder="Contoh: lantai container sedikit basah, sudah dikeringkan sebelum muat">{{ $s->gate_check_note ?? '' }}</textarea>
+                    <span class="sg-hint" hidden></span>
+                </div>
+            </section>
+        @endif
     </div>
 
     <div class="sg-panel" id="panel-result" data-panel="result" role="tabpanel">

@@ -230,6 +230,9 @@
                 <span>{{ $rejected ? 'Tidak lulus' : 'Lulus untuk pemuatan barang' }}</span>
                 <span class="sg-result__meta">{{ count($s->answers) }} item · {{ count($s->issues) ?: 'tanpa' }} temuan</span>
             </div>
+            @if (!empty($s->gate_check_note))
+                <div class="sg-check-note"><strong>Catatan pemeriksaan</strong><p>{{ $s->gate_check_note }}</p></div>
+            @endif
             @if ($s->issues)
                 <ul class="sg-findings">
                     @foreach ($s->issues as $code)
