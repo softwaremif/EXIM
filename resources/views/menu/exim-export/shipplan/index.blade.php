@@ -880,6 +880,9 @@
         .sp-ctn-loadbtn:hover { background: #1F57C3; }
         /* rincian PO: 13 kolom -> tabel punya lebar minimum, OP / Style tidak tergencet; geser ke samping kalau sempit */
         .sp-grid-wrap .sp-po-detail { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        /* panel rincian tidak boleh melebarkan tabel shipment (kolom terpotong, tombol titik tiga terdorong keluar):
+           lebarnya tidak ikut isi (contain) dan dikunci selebar tabel (fitPoDetail), tabel PO digeser di dalamnya */
+        .sp-grid-wrap .sp-po-detail-host { contain: inline-size; width: 100%; max-width: 100%; }
         .sp-grid-wrap .sp-po-table { min-width: 1180px; }
         .sp-grid-wrap .sp-po-table th:nth-child(3), .sp-grid-wrap .sp-po-table td:nth-child(3) { min-width: 240px; }
 
@@ -3268,6 +3271,24 @@
 
             let spLoadSeq = 0;   // nomor request daftar shipment plan (lihat loader di initGrid)
 
+            // lebar panel rincian PO = lebar area tabel shipment (bukan lebar isi); tabel PO yang lebih lebar digeser ke samping
+            function fitPoDetail(dg, hosts) {
+                const body = dg.datagrid('getPanel').find('.datagrid-view2 .datagrid-body');
+                const w = Math.floor(body.prop('clientWidth') || body.width() || 0);
+                if (w > 0) $(hosts).css({ width: w + 'px', maxWidth: w + 'px' });
+            }
+            let fitTimer;
+            window.addEventListener('resize', () => {
+                clearTimeout(fitTimer);
+                fitTimer = setTimeout(() => {
+                    const dg = $('#dgShipmentPlan');
+                    if (!dg.length || !$.data(dg[0], 'datagrid')) return;
+                    const hosts = dg.datagrid('getPanel').find('.sp-po-detail-host');
+                    hosts.css({ width: '', maxWidth: '' });   // biar tabel shipment menyesuaikan lebar baru dulu
+                    fitPoDetail(dg, hosts);
+                }, 150);
+            });
+
             function initGrid() {
                 $('#dgShipmentPlan').datagrid({
                     url: "{{ route('shipplan.getListExportGrouped') }}",
@@ -3318,6 +3339,7 @@
                         const dg = $(this);
                         const host = dg.datagrid('getRowDetail', index).find('.sp-po-detail-host');
                         host.html(renderPoDetail(index, row));
+                        fitPoDetail(dg, host);
                         host.find('[data-bs-toggle="tooltip"]').each(function() {
                             bootstrap.Tooltip.getOrCreateInstance(this);
                         });
