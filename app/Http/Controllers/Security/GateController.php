@@ -2552,7 +2552,7 @@ class GateController extends Controller
      */
     protected function stuffingState($c): object
     {
-        $visits = DB::table(self::STUFFING_TABLE)->where('contpk', $c->contpk)->orderByDesc('stfpk')->get();
+        $visits = DB::table(self::STUFFING_TABLE)->where('contpk', $this->doorPk($c))->orderByDesc('stfpk')->get();
         $active = $visits->firstWhere('aktif', 1);
         $last = $visits->first();
         if ($active) {
@@ -2586,7 +2586,7 @@ class GateController extends Controller
 
         $occupied = [];
         $others = DB::table(self::STUFFING_TABLE . ' as s')->join('cont', 'cont.contpk', '=', 's.contpk')
-            ->where('s.aktif', 1)->where('s.contpk', '<>', $c->contpk)
+            ->where('s.aktif', 1)->where('s.contpk', '<>', $this->doorPk($c))
             ->get(['s.mif', 's.pintu', 'cont.contpk', 'cont.contno', 'cont.type', 'cont.nopol']);
         foreach ($others as $o) {
             $occupied[(int) $o->mif][(int) $o->pintu] = $this->identOf($o);
@@ -2740,6 +2740,34 @@ class GateController extends Controller
     {
         $trip = $this->tripReady() ? (int) ($cont->{self::TRIP_COLUMN} ?? 0) : 0;
         return $trip > 0 ? $trip : (int) $cont->contpk;
+    }
+
+    /**
+     * Baris cont_stuffing SP induk truk LCL diberikan juga ke setiap SP anggota (salinan dengan contpk & exportpk
+     * SP anggota), untuk pembaca per SP: kalender ETA, TV dock Packing (api/dockBoard). Tidak ditulis ke table:
+     * kunci unik 1 baris aktif per pintu, dan SP yang digabung / dilepas belakangan otomatis ikut benar.
+     */
+    public static function withTripMembers($rows)
+    {
+        $rows = collect($rows);
+        if ($rows->isEmpty() || !\App\Services\LclTrip::ready()) {
+            return $rows;
+        }
+        $members = DB::table('cont')->whereIn(self::TRIP_COLUMN, $rows->pluck('contpk')->unique()->values()->all())
+            ->whereColumn('contpk', '<>', self::TRIP_COLUMN)
+            ->get(['contpk', 'exportpk', self::TRIP_COLUMN . ' as trip'])->groupBy('trip');
+        return $rows->flatMap(function ($r) use ($members) {
+            $out = [$r];
+            foreach ($members->get($r->contpk, []) as $m) {
+                $copy = clone $r;
+                $copy->contpk = $m->contpk;
+                if (property_exists($copy, 'exportpk')) {
+                    $copy->exportpk = $m->exportpk;
+                }
+                $out[] = $copy;
+            }
+            return $out;
+        })->values();
     }
 
     protected function ensureNotInTransit($cont): void

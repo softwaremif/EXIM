@@ -69,7 +69,8 @@ class GateCalendarController extends GateController
         $decorated = $rows->map(fn($c) => $this->decorate($c, $ready));
         $this->attachStuffProgress($decorated);
         $doors = $this->doorsReady()
-            ? DB::table(self::STUFFING_TABLE)->where('aktif', 1)->whereIn('contpk', $decorated->pluck('contpk'))->get()->keyBy('contpk')
+            // SP anggota truk LCL ikut pintu SP induk (withTripMembers)
+            ? self::withTripMembers(DB::table(self::STUFFING_TABLE)->where('aktif', 1)->get())->whereIn('contpk', $decorated->pluck('contpk')->all())->keyBy('contpk')
             : collect();
         $containers = $decorated->map(function ($c) use ($ready, $embed, $doors) {
             if (in_array($c->status, ['late', 'today', 'upcoming'], true) && $ready && !empty($c->gate_draft_at)) {

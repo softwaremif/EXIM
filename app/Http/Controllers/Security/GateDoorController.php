@@ -322,6 +322,10 @@ class GateDoorController extends GateController
         abort_unless($this->doorsReady(), 503, 'Table lokasi stuffing (cont_stuffing) belum ada. Hubungi IT.');
         $cont = DB::table('cont')->where('contpk', (int) $contpk)->first();
         abort_unless($cont, 404, 'Container tidak ditemukan.');
+        // truk LCL: riwayat pintu selalu dicatat di SP induk (lihat doorPk / withTripMembers)
+        if ($this->doorPk($cont) !== (int) $cont->contpk) {
+            $cont = DB::table('cont')->where('contpk', $this->doorPk($cont))->first() ?: $cont;
+        }
         abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat (gate in).');
         abort_if(!empty($cont->gate_out_at), 422, 'Container ini sudah keluar pabrik.');
         abort_if($this->isRejected($cont), 422, 'Container tidak lulus pemeriksaan, tidak ada stuffing.');

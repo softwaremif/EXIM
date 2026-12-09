@@ -98,13 +98,14 @@ class ShipplanController extends Controller
         if (!\Illuminate\Support\Facades\Schema::hasTable($table)) {
             return response()->json(['success' => false, 'message' => 'Table loading dock belum ada.'], 404);
         }
-        $active = DB::table($table . ' as s')->join('cont', 'cont.contpk', '=', 's.contpk')
+        // truk LCL: riwayat pintu dicatat di SP induk, SP anggota ikut posisi SP induk (withTripMembers)
+        $active = $gate::withTripMembers(DB::table($table . ' as s')->join('cont', 'cont.contpk', '=', 's.contpk')
             ->where('s.aktif', 1)->whereNull('cont.gate_out_at')
-            ->get(['s.contpk', 'cont.exportpk', 's.mif', 's.pintu', 's.masuk_at']);
+            ->get(['s.contpk', 'cont.exportpk', 's.mif', 's.pintu', 's.masuk_at']));
         $latest = DB::table($table)->selectRaw('MAX(stfpk) AS stfpk')->groupBy('contpk');
-        $last = DB::table($table . ' as s')->joinSub($latest, 'x', 'x.stfpk', '=', 's.stfpk')
+        $last = $gate::withTripMembers(DB::table($table . ' as s')->joinSub($latest, 'x', 'x.stfpk', '=', 's.stfpk')
             ->join('cont', 'cont.contpk', '=', 's.contpk')->whereNull('cont.gate_out_at')
-            ->get(['s.contpk', 'cont.exportpk', 's.mif', 's.status', 's.tujuan_mif', 's.keluar_at'])->keyBy('contpk');
+            ->get(['s.contpk', 'cont.exportpk', 's.mif', 's.status', 's.tujuan_mif', 's.keluar_at']))->keyBy('contpk');
         $incoming = $last->filter(fn($r) => $r->status === 'pindah' && !$active->contains('contpk', $r->contpk))
             ->map(fn($r) => ['contpk' => (int) $r->contpk, 'exportpk' => (int) $r->exportpk, 'mif' => (int) $r->mif, 'tujuan_mif' => (int) $r->tujuan_mif, 'at' => $r->keluar_at])
             ->values();
