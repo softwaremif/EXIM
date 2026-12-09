@@ -2735,9 +2735,16 @@ class GateController extends Controller
         return $last && $last->status === 'pindah' && (int) $last->aktif !== 1 ? $last : null;
     }
 
+    // riwayat pintu (cont_stuffing) satu truk LCL dicatat di SP induk: SP anggota membaca riwayat SP induk
+    protected function doorPk($cont): int
+    {
+        $trip = $this->tripReady() ? (int) ($cont->{self::TRIP_COLUMN} ?? 0) : 0;
+        return $trip > 0 ? $trip : (int) $cont->contpk;
+    }
+
     protected function ensureNotInTransit($cont): void
     {
-        $t = $this->transitVisit((int) $cont->contpk);
+        $t = $this->transitVisit($this->doorPk($cont));
         abort_if($t, 422, $t ? "Container sedang pindah ke MIF {$t->tujuan_mif}. Security MIF {$t->tujuan_mif} harus menekan Terima kedatangan dulu." : '');
     }
 
@@ -2747,7 +2754,7 @@ class GateController extends Controller
     protected function currentMif($cont): ?int
     {
         if ($this->doorsReady()) {
-            $last = DB::table(self::STUFFING_TABLE)->where('contpk', $cont->contpk)->orderByDesc('stfpk')->first();
+            $last = DB::table(self::STUFFING_TABLE)->where('contpk', $this->doorPk($cont))->orderByDesc('stfpk')->first();
             if ($last) {
                 return (int) ($last->status === 'pindah' && $last->tujuan_mif ? $last->tujuan_mif : $last->mif);
             }
@@ -2774,7 +2781,7 @@ class GateController extends Controller
     // proses muat / seal / keluar boleh dikerjakan akun ini? (tampilan & Simpan perubahan mode edit)
     protected function processLocked($cont): bool
     {
-        if ($this->transitVisit((int) $cont->contpk)) {
+        if ($this->transitVisit($this->doorPk($cont))) {
             return true;
         }
         $pos = $this->posMif();
@@ -2790,7 +2797,7 @@ class GateController extends Controller
         if ($pos === null || !$this->processLocked($cont)) {
             return false;
         }
-        if ($this->doorsReady() && DB::table(self::STUFFING_TABLE)->where('contpk', $cont->contpk)->where('mif', $pos)->exists()) {
+        if ($this->doorsReady() && DB::table(self::STUFFING_TABLE)->where('contpk', $this->doorPk($cont))->where('mif', $pos)->exists()) {
             return false;
         }
         $login = !empty($cont->gate_userpk) ? DB::connection('mysql_akses')->table('user')->where('userpk', $cont->gate_userpk)->value('login') : null;

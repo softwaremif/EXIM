@@ -577,6 +577,8 @@
         } finally {
             busy = false;
             await load();
+            // load() yang berhasil mengosongkan ckAlert: tampilkan lagi error centang supaya tidak hilang sekejap
+            if (lastErr) alertMsg('ckAlert', lastErr);
         }
         return okSave;
     }
