@@ -735,7 +735,12 @@ class GateController extends Controller
                 throw ValidationException::withMessages(['gate_open_at' => ['Jam buka container tidak boleh setelah jam keluar (' . Carbon::parse($cont->gate_out_at)->isoFormat('D MMM HH:mm') . ').']]);
             }
             $update['gate_port_at'] = $port ? $port->format('Y-m-d H:i:00') : null;
-            if ($withLoad) {
+            // petugas security gate out tetap bisa diganti (minimal 1, sama seperti saat Catat keluar)
+            $withOutGuards = $this->outGuardsReady() && $request->boolean('gate_out_guards_sent');
+            if ($withOutGuards) {
+                $update[self::OUT_GUARDS_COLUMN] = $this->validateGuards($request, 'gate_out_guards', true);
+            }
+            if ($withLoad || $withOutGuards) {
                 $this->ownPeople($cont, $update);
             }
             if ($this->editColumnsReady()) {

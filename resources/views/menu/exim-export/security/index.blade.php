@@ -2643,9 +2643,10 @@
             p.querySelectorAll('[data-sign]').forEach(el => { el.style.pointerEvents = 'none'; });
         });
     }
-    // truk sudah keluar: hanya foto & video dan isian tab Muat yang bisa diubah, isian lain terkunci (server hanya menyimpan itu)
+    // truk sudah keluar: hanya foto & video, isian tab Muat dan petugas security gate out yang bisa diubah,
+    // isian lain terkunci (server hanya menyimpan itu)
     if (form.dataset.mediaOnly === '1') {
-        const keep = el => el.closest('[data-upload], [data-sim-open], [data-out-media], .sg-sim__upload, #contThumbs, .sg-panel__nav, #ckSection, [data-door], [data-field="gate_port_at"], #panel-load');
+        const keep = el => el.closest('[data-upload], [data-sim-open], [data-out-media], .sg-sim__upload, #contThumbs, .sg-panel__nav, #ckSection, [data-door], [data-field="gate_port_at"], #panel-load, [data-field="gate_out_guards"]');
         form.querySelectorAll('input, select, textarea, button').forEach(el => { if (!keep(el)) el.disabled = true; });
         form.classList.add('is-media-only');
     }
@@ -2820,6 +2821,11 @@
         fd.append('checklist', checklistJson());
         if (form.elements.gate_check_note) fd.append('gate_check_note', form.elements.gate_check_note.value);
         form.querySelectorAll('input[name="gate_in_guards[]"]').forEach(i => fd.append(i.name, i.value));
+        // petugas security gate out (mode edit setelah truk keluar); penanda supaya daftar kosong tetap dicek server
+        if (form.querySelector('[data-field="gate_out_guards"]')) {
+            fd.append('gate_out_guards_sent', '1');
+            form.querySelectorAll('input[name="gate_out_guards[]"]').forEach(i => fd.append(i.name, i.value));
+        }
         // data seal & muat: tab Seal / Muat di mode edit (process-input)
         ['gate_seal_receiver_nrk', 'gate_seal_installer_nrk', 'gate_seal_supervisor_nrk', 'gate_seal_inspector_nrk'].forEach(n => {
             if (form.elements[n]) fd.append(n, val(n));
