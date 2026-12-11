@@ -2643,10 +2643,10 @@
             p.querySelectorAll('[data-sign]').forEach(el => { el.style.pointerEvents = 'none'; });
         });
     }
-    // truk sudah keluar: hanya foto & video, isian tab Muat dan petugas security gate out yang bisa diubah,
-    // isian lain terkunci (server hanya menyimpan itu)
+    // truk sudah keluar: hanya foto & video, isian tab Muat, centang carton (termasuk jendela daftar / detail / QR-nya)
+    // dan petugas security gate out yang bisa diubah, isian lain terkunci (server hanya menyimpan itu)
     if (form.dataset.mediaOnly === '1') {
-        const keep = el => el.closest('[data-upload], [data-sim-open], [data-out-media], .sg-sim__upload, #contThumbs, .sg-panel__nav, #ckSection, [data-door], [data-field="gate_port_at"], #panel-load, [data-field="gate_out_guards"]');
+        const keep = el => el.closest('[data-upload], [data-sim-open], [data-out-media], .sg-sim__upload, #contThumbs, .sg-panel__nav, #ckSection, #ckModal, #ckDetail, #ckQrSheet, [data-door], [data-field="gate_port_at"], #panel-load, [data-field="gate_out_guards"]');
         form.querySelectorAll('input, select, textarea, button').forEach(el => { if (!keep(el)) el.disabled = true; });
         form.classList.add('is-media-only');
     }
