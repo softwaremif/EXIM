@@ -173,7 +173,7 @@
         : null;
 @endphp
 {{-- $panel: tab halaman detail tempat ringkasan ini tampil; modal di bawah sengaja di luar tab supaya tetap bisa dibuka (scan stuffing) --}}
-<section class="sg-section" id="ckSection" @isset($panel) data-panel="{{ $panel }}" role="tabpanel" @endisset data-url="{{ route('security.gate.cartons', $ck->contpk) }}"
+<section class="sg-section" id="ckSection" @isset($panel) data-panel="{{ $panel }}" role="tabpanel" @endisset data-url="{{ route('security.gate.cartons', $ck->contpk) }}{{ !empty($editMode) ? '?edit=1' : '' }}" data-edit="{{ !empty($editMode) ? 1 : 0 }}"
     data-check-url="{{ route('security.gate.cartons.check', $ck->contpk) }}" data-detail-url="{{ route('security.gate.cartons.detail', $ck->contpk) }}">
     @if ($ckSps->isNotEmpty())
         {{-- pindah SP memuat ulang halaman; ?sp= membuka tab Muat (done.blade.php data-start-tab; mode edit: tetap edit, tab Muat) --}}
@@ -563,6 +563,7 @@
         if (tile) tile.classList.add('is-busy');
         const fd = new FormData();
         Object.entries(body).forEach(([k, v]) => Array.isArray(v) ? v.forEach(x => fd.append(k + '[]', x)) : fd.append(k, v));
+        if (sec.dataset.edit === '1') fd.append('edit', '1');   // mode edit: boleh walau truk sudah keluar
         let okSave = false;
         lastErr = '';
         try {

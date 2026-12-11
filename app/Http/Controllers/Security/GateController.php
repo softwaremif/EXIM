@@ -633,7 +633,7 @@ class GateController extends Controller
     // ====================================================================
 
     // GET security/gate/{contpk}/cartons : daftar carton container + status centang.
-    public function cartons($contpk)
+    public function cartons(Request $request, $contpk)
     {
         $cont = DB::table('cont')->where('contpk', (int) $contpk)->first();
         abort_unless($cont, 404, 'Container tidak ditemukan.');
@@ -646,9 +646,9 @@ class GateController extends Controller
         if (!$res->successful()) {
             return response()->json(['message' => $res->json('message') ?: 'Data carton tidak bisa dimuat dari sistem Packing List.'], 502);
         }
-        // Sudah keluar MIF -> centang dikunci (hanya lihat).
+        // Sudah keluar MIF -> centang dikunci (hanya lihat), kecuali dibuka dari mode edit (?edit=1)
         // me: akun pos yang login (centang akun lain hanya bisa dilihat); null = boleh membatalkan semua
-        return response()->json($res->json() + ['locked' => !empty($cont->gate_out_at),
+        return response()->json($res->json() + ['locked' => !empty($cont->gate_out_at) && !$request->boolean('edit'),
             'me' => $this->posMif() !== null ? $this->posLabel($this->posMif()) : null]);
     }
 
@@ -674,7 +674,8 @@ class GateController extends Controller
         $cont = DB::table('cont')->where('contpk', (int) $contpk)->first();
         abort_unless($cont, 404, 'Container tidak ditemukan.');
         abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat.');
-        abort_if(!empty($cont->gate_out_at), 422, 'Container ini sudah tercatat keluar, centang carton tidak bisa diubah.');
+        // sudah keluar: centang hanya bisa diubah lewat mode edit (edit=1)
+        abort_if(!empty($cont->gate_out_at) && !$request->boolean('edit'), 422, 'Container ini sudah tercatat keluar. Ubah centang carton lewat menu Edit.');
         $this->ensureProcessable($cont);
         $v = $request->validate([
             'keys'    => 'nullable|array',

@@ -437,7 +437,8 @@
         @endif
         @include('menu.exim-export.security.partials.process-input')
         @if ($result !== '0')
-            @include('menu.exim-export.security.partials.cartons', ['panel' => 'load'])
+            {{-- mode edit: centang carton tetap bisa diubah walau truk sudah keluar --}}
+            @include('menu.exim-export.security.partials.cartons', ['panel' => 'load', 'editMode' => true])
         @endif
     @endif
 </form>
