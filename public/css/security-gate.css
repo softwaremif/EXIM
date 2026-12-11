@@ -984,3 +984,9 @@ a.sg-step__label { color: inherit; text-decoration: none; }
 /* batalkan pindah MIF (kartu Lokasi stuffing, security MIF asal selama dalam perjalanan) */
 .sg-door__undo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border: 1px dashed var(--danger); border-radius: var(--radius-md); background: var(--danger-soft); }
 .sg-door__undo p { flex: 1 1 260px; margin: 0; font-size: 14px; line-height: 20px; }
+/* kartu truk / container dibatalkan (filter Dibatalkan): hanya dilihat, watermark */
+.sg-card.is-cancelled { position: relative; overflow: hidden; border-style: dashed; border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); background: color-mix(in srgb, var(--danger-soft) 45%, var(--surface-raised)); cursor: default; }
+.sg-card.is-cancelled > *:not(.sg-card__mark) { position: relative; z-index: 1; }
+.sg-card.is-cancelled .sg-card__no { color: var(--ink-muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent); }
+.sg-card__mark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transform: rotate(-12deg); font: 800 clamp(28px, 6vw, 46px)/1 var(--font-sans); letter-spacing: .14em; color: color-mix(in srgb, var(--danger) 14%, transparent); pointer-events: none; white-space: nowrap; }
+.sg-card__cancelled { color: var(--danger); font-weight: 600; overflow-wrap: anywhere; }

@@ -299,7 +299,8 @@ class GateController extends Controller
         $q = trim((string) $request->query('q', ''));
 
         // truk LCL yang dipakai beberapa SP tampil satu kartu (lihat TRIP_COLUMN)
-        $all = $this->groupTrips($this->containerQuery($ready)->get()->map(fn($c) => $this->decorate($c, $ready)));
+        // daftar ikut memuat truk / container yang dibatalkan (filter Dibatalkan, hanya untuk dilihat)
+        $all = $this->groupTrips($this->containerQuery($ready, true, true)->get()->map(fn($c) => $this->decorate($c, $ready)));
 
         // filter lokasi (cont.mif_tiba, lihat ARRIVE_MIF_COLUMN): disimpan di session supaya terbawa ke semua link / redirect
         $lokReady = self::arriveMifReady();
@@ -1622,6 +1623,7 @@ class GateController extends Controller
             'incomplete' => 'Belum lengkap',
             'arrived'    => 'Di area MIF',
             'departed'   => 'Sudah keluar',
+            'cancelled'  => 'Dibatalkan',
         ];
     }
 
@@ -1648,13 +1650,15 @@ class GateController extends Controller
             case 'incomplete': return $c->status === 'incomplete';
             case 'arrived':    return in_array($c->status, ['arrived', 'rejected'], true);
             case 'departed':   return $c->status === 'departed';
+            case 'cancelled':  return $c->status === 'cancelled';   // truk / container batal (cancelTruck)
         }
         return false;
     }
 
     // container dari shipment plan yang belum dibatalkan; untuk daftar ($window) dibatasi
     // yang belum tiba (ECA 30 hari ke belakang s/d 7 hari ke depan) atau tiba 7 hari terakhir
-    protected function containerQuery(bool $ready, bool $window = true)
+    // $withCancelled: ikut truk / container yang dibatalkan (hanya daftar Security, filter Dibatalkan); selain itu container aktif saja
+    protected function containerQuery(bool $ready, bool $window = true, bool $withCancelled = false)
     {
         $today = Carbon::today();
         $cols = [
@@ -1673,6 +1677,11 @@ class GateController extends Controller
         if (self::arriveMifReady()) {
             $cols[] = 'cont.' . self::ARRIVE_MIF_COLUMN;
         }
+        if ($withCancelled && \App\Services\ContCancel::ready()) {
+            foreach (['gate_cancel_at', 'gate_cancel_reason'] as $col) {
+                $cols[] = 'cont.' . $col;
+            }
+        }
 
         // ekspedisi dipilih EXIM di modal edit shipment plan (cont.angpk -> ang, perusahaan angkutan), kalau kolomnya sudah ada
         $withEkspedisi = in_array('angpk', $this->contColumns(), true);
@@ -1680,8 +1689,8 @@ class GateController extends Controller
             $cols[] = DB::raw('TRIM(ang.angnm) AS ekspedisinm');
         }
 
-        // truk / container batal (ContCancel) tidak tampil lagi di Security (riwayatnya di modal Container EXIM)
-        return \App\Services\ContCancel::active(DB::table('cont'))
+        // truk / container batal (ContCancel): hanya di daftar ($withCancelled, filter Dibatalkan), tidak di proses lain
+        return ($withCancelled ? DB::table('cont') : \App\Services\ContCancel::active(DB::table('cont')))
             ->join('export', 'export.exportpk', '=', 'cont.exportpk')
             ->leftJoin('fwd', 'fwd.fwdpk', '=', 'cont.fwdpk')
             ->when($withEkspedisi, fn($q) => $q->leftJoin('ang', 'ang.angpk', '=', 'cont.angpk'))
@@ -1744,7 +1753,10 @@ class GateController extends Controller
         $c->media_pk = $c->trip ?: $c->contpk;
         $c->members = collect();
 
-        if ($c->departed_at) {
+        $c->cancelled_at = !empty($c->gate_cancel_at ?? null) ? Carbon::parse($c->gate_cancel_at) : null;
+        if ($c->cancelled_at) {
+            $c->status = 'cancelled';   // dibatalkan security (cancelTruck): hanya dilihat
+        } elseif ($c->departed_at) {
             $c->status = 'departed';
         } elseif ($c->arrived_at) {
             $c->status = $this->isRejected($c) ? 'rejected' : 'arrived';
@@ -1759,8 +1771,8 @@ class GateController extends Controller
         }
 
         // urutan: Terlambat -> Hari ini -> Belum lengkap -> Akan datang -> Di area -> Keluar (terbaru dulu)
-        $rank = ['late' => 0, 'today' => 1, 'incomplete' => 2, 'upcoming' => 3, 'arrived' => 4, 'rejected' => 4, 'departed' => 5][$c->status];
-        $moment = $c->departed_at ?: $c->arrived_at;
+        $rank = ['late' => 0, 'today' => 1, 'incomplete' => 2, 'upcoming' => 3, 'arrived' => 4, 'rejected' => 4, 'departed' => 5, 'cancelled' => 6][$c->status];
+        $moment = $c->cancelled_at ?: ($c->departed_at ?: $c->arrived_at);
         $c->sort_key = $rank . '|' . ($moment
             ? (9999999999 - $moment->timestamp)
             : ($eta ? $eta->format('Ymd') : '99999999')) . '|' . str_pad($c->contpk, 10, '0', STR_PAD_LEFT);

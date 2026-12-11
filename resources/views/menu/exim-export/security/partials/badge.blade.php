@@ -7,6 +7,7 @@
         'arrived'    => ['sg-badge--arrived', 'check', 'Tiba'],
         'rejected'   => ['sg-badge--rejected', 'warn', 'Ditolak'],
         'departed'   => ['', 'truck', 'Keluar'],
+        'cancelled'  => ['sg-badge--rejected', 'close', 'Dibatalkan'],
     ];
     [$badgeClass, $badgeIcon, $badgeText] = $badges[$status];
 @endphp

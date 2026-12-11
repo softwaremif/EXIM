@@ -16,8 +16,13 @@
         $gateText = $c->arrive_at->format('H:i') . ' · pemeriksaan belum disimpan';
     }
     // truk / container terlanjur masuk tapi barang belum ready: tombol Batalkan di sebelah Edit (partials/cancel, cancelTruck)
-    $canCancel = ($cancelReady ?? false) && $ready && $c->arrived_at && $c->status !== 'departed' && $c->status !== 'rejected';
-    if ($c->status === 'departed') {
+    $canCancel = ($cancelReady ?? false) && $ready && $c->arrived_at && !in_array($c->status, ['departed', 'rejected', 'cancelled'], true);
+    // truk / container dibatalkan (cancelTruck): kartu hanya dilihat, tidak bisa dibuka / diproses
+    $isCancelled = $c->status === 'cancelled';
+    if ($isCancelled) {
+        $etaText = 'Dibatalkan ' . $c->cancelled_at->format('H:i') . ' · ' . $c->cancelled_at->isoFormat('D MMM');
+        $action = '';
+    } elseif ($c->status === 'departed') {
         $etaText = 'Keluar ' . $c->departed_at->format('H:i') . ' · ' . $c->departed_at->isoFormat('D MMM');
         $action = 'Lihat data ›';
     } elseif ($c->arrived_at) {
@@ -40,17 +45,24 @@
     }
 @endphp
 {{-- seluruh card bisa diketuk (link utama melebar lewat ::after); tombol Edit di atasnya --}}
-<div class="sg-card {{ $isSelected ? 'is-selected' : '' }}">
+<div class="sg-card {{ $isSelected ? 'is-selected' : '' }} {{ $isCancelled ? 'is-cancelled' : '' }}">
+    @if ($isCancelled)
+        <span class="sg-card__mark" aria-hidden="true">DIBATALKAN</span>
+    @endif
     <div class="sg-card__top">
         <div>
             {{-- acuan: no. container; LCL (tanpa container) pakai pelat nomor truk --}}
-            <a class="sg-card__link" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $c->contpk])) }}">
-                @if ($c->ident)
-                    <p class="sg-card__no">{{ $c->ident }}</p>
-                @else
-                    <p class="sg-card__no is-empty">{{ $c->is_lcl ? 'Pelat truk belum diisi EXIM' : 'No. container belum diisi' }}</p>
-                @endif
-            </a>
+            @if ($isCancelled)
+                <p class="sg-card__no">{{ $c->ident ?: '#' . $c->contpk }}</p>
+            @else
+                <a class="sg-card__link" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $c->contpk])) }}">
+                    @if ($c->ident)
+                        <p class="sg-card__no">{{ $c->ident }}</p>
+                    @else
+                        <p class="sg-card__no is-empty">{{ $c->is_lcl ? 'Pelat truk belum diisi EXIM' : 'No. container belum diisi' }}</p>
+                    @endif
+                </a>
+            @endif
             <span class="sg-card__type">
                 <span class="sg-kind {{ $c->is_lcl ? 'sg-kind--lcl' : '' }}">{{ $c->is_lcl ? 'LCL' : 'Container' }}</span>
                 {{ $c->is_lcl ? 'Pelat truk' : $c->type_label }} · Export{{ $sps->count() > 1 ? ' · ' . $sps->count() . ' SP' : '' }}
@@ -84,6 +96,9 @@
                 @endif
             </dd>
         @endif
+        @if ($isCancelled)
+            <dt>Dibatalkan</dt><dd class="sg-card__cancelled">{{ $c->cancelled_at->isoFormat('HH:mm, D MMM YYYY') }}{{ !empty($c->gate_cancel_reason) ? ' · ' . $c->gate_cancel_reason : '' }}</dd>
+        @endif
         @if ($gateText)
             <dt>Gate in</dt><dd class="sg-card__gate">@include('menu.exim-export.security.partials.icon', ['name' => 'check']){{ $gateText }}</dd>
         @endif
@@ -96,6 +111,7 @@
         @endif
     </dl>
     {{-- tahap proses (GateController::stages): selesai = hijau + jam, sedang berjalan = disorot --}}
+    @unless ($isCancelled)
     <ol class="sg-stages" aria-label="Tahap proses">
         @foreach (\App\Http\Controllers\Security\GateController::stages($c) as [$stLabel, $stState, $stInfo, $stPct, $stMiss])
             {{-- persentase isian tahap; daftar yang belum diisi di tooltip --}}
@@ -108,8 +124,9 @@
             </li>
         @endforeach
     </ol>
+    @endunless
     {{-- progress stuffing: carton masuk container (dicentang security) / total carton, lihat GateController::attachStuffProgress --}}
-    @if (!empty($c->stuff))
+    @if (!empty($c->stuff) && !$isCancelled)
         @php $stuffTotal = max(1, $c->stuff->total); @endphp
         <div class="sg-card__stuff {{ $c->stuff->total && $c->stuff->done === $c->stuff->total ? 'is-done' : '' }}">
             <div class="sg-card__stuff-text">
@@ -135,8 +152,8 @@
     @endif
     <div class="sg-card__foot">
         @if ($etaText)
-            <span class="sg-card__eta {{ $c->status === 'late' ? 'is-late' : '' }}">
-                @include('menu.exim-export.security.partials.icon', ['name' => $c->status === 'departed' ? 'check' : 'clock']){{ $etaText }}
+            <span class="sg-card__eta {{ $c->status === 'late' || $isCancelled ? 'is-late' : '' }}">
+                @include('menu.exim-export.security.partials.icon', ['name' => $isCancelled ? 'close' : ($c->status === 'departed' ? 'check' : 'clock')]){{ $etaText }}
             </span>
         @else
             <span></span>
@@ -150,12 +167,14 @@
                     @include('menu.exim-export.security.partials.icon', ['name' => 'close'])Batalkan Container
                 </button>
             @endif
-            @if ($c->arrived_at && $ready)
+            @if ($c->arrived_at && $ready && !$isCancelled)
                 <a class="sg-card__edit" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $c->contpk, 'edit' => 1])) }}" aria-label="Edit data {{ $c->ident ?: 'container' }}">
                     @include('menu.exim-export.security.partials.icon', ['name' => 'edit'])Edit
                 </a>
             @endif
-            <span>{{ $action }}</span>
+            @if ($action !== '')
+                <span>{{ $action }}</span>
+            @endif
         </span>
     </div>
 </div>
