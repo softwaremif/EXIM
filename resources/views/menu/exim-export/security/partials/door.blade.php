@@ -16,6 +16,8 @@
     // security hanya mengurus container di MIF pos-nya; akun lain (null) boleh semua
     $isMine = $posMif === null || $from === null || $posMif === $from;
     $canReceive = $transit && $isMine;
+    // batalkan pindah (tidak jadi pindah): security MIF asal, selama belum diterima MIF tujuan
+    $canCancelMove = $transit && ($posMif === null || $posMif === $origin);
     $canMove = $open && !$transit && $from !== null && $isMine;
     $canActivate = $open && !$st->active && !$transit && $isMine;
     $activateMifs = $canActivate ? ($from !== null ? [$from] : ($posMif !== null ? [$posMif] : array_keys($gate::DOORS))) : [];
@@ -26,6 +28,7 @@
     data-activate-url="{{ route('security.gate.door.activate', $s->contpk) }}"
     data-move-url="{{ route('security.gate.door.move', $s->contpk) }}"
     data-receive-url="{{ route('security.gate.door.receive', $s->contpk) }}"
+    data-move-cancel-url="{{ route('security.gate.door.move.cancel', $s->contpk) }}"
     data-cancel-url="{{ route('security.gate.door.cancel', $s->contpk) }}"
     data-ident="{{ $s->ident ?: 'container ini' }}">
     <div class="sg-section__head">
@@ -83,6 +86,12 @@
             </div>
         @else
             <p class="sg-hint" style="margin:0">Menunggu security MIF {{ $from }} menekan <b>Terima kedatangan</b>. Sampai diterima, pintu, data muat, seal, centang carton dan catat keluar terkunci.</p>
+        @endif
+        @if ($canCancelMove)
+            <div class="sg-door__undo">
+                <p><strong>Tidak jadi pindah?</strong> Batalkan selama MIF {{ $from }} belum menerima: {{ $s->is_lcl ? 'truk' : 'container' }} kembali tercatat di MIF {{ $origin }}{{ !empty($st->last->pintu) ? ' (' . $gate::doorLabel((int) $origin, (int) $st->last->pintu) . ' kalau masih kosong)' : '' }}, catatan & foto pindah dihapus.</p>
+                <button type="button" class="sg-btn sg-btn--danger" data-door-move-cancel data-mif="{{ $from }}" data-origin="{{ $origin }}">@include('menu.exim-export.security.partials.icon', ['name' => 'close']) Batalkan pindah</button>
+            </div>
         @endif
     @elseif ($open && !$isMine)
         <p class="sg-hint" style="margin:0">Container sedang di MIF {{ $from }}. Pintu, pindah, dan kosongkan pintu dicatat oleh security MIF {{ $from }}.</p>

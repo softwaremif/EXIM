@@ -5,18 +5,27 @@
     $join = fn($field) => $sps->pluck($field)->map(fn($v) => trim((string) $v))->filter()->unique()->implode(', ');
     $etaText = 'ECA belum diisi';
     $action = 'Ketuk untuk gate in ›';
+    // jam gate in & periksa tampil di rincian (di bawah Lokasi), bukan di kaki kartu
+    $gateText = null;
+    if ($c->arrived_at) {
+        // gate in = jam Catat jam tiba (gate_arrive_at); data lama tanpa jam tiba: jam Simpan pemeriksaan (actcontdate)
+        $gateText = !empty($c->arrive_at)
+            ? $c->arrive_at->format('H:i') . ' · periksa ' . $c->arrived_at->format('H:i') . ' · ' . $c->arrive_at->isoFormat('D MMM')
+            : $c->arrived_at->format('H:i') . ' · ' . $c->arrived_at->isoFormat('D MMM');
+    } elseif (!empty($c->arrive_at)) {
+        $gateText = $c->arrive_at->format('H:i') . ' · pemeriksaan belum disimpan';
+    }
+    // truk / container terlanjur masuk tapi barang belum ready: tombol Batalkan di sebelah Edit (partials/cancel, cancelTruck)
+    $canCancel = ($cancelReady ?? false) && $ready && $c->arrived_at && $c->status !== 'departed' && $c->status !== 'rejected';
     if ($c->status === 'departed') {
         $etaText = 'Keluar ' . $c->departed_at->format('H:i') . ' · ' . $c->departed_at->isoFormat('D MMM');
         $action = 'Lihat data ›';
     } elseif ($c->arrived_at) {
-        // gate in = jam Catat jam tiba (gate_arrive_at); data lama tanpa jam tiba: jam Simpan pemeriksaan (actcontdate)
-        $etaText = !empty($c->arrive_at)
-            ? 'Gate in ' . $c->arrive_at->format('H:i') . ' · periksa ' . $c->arrived_at->format('H:i') . ' · ' . $c->arrive_at->isoFormat('D MMM')
-            : 'Gate in ' . $c->arrived_at->format('H:i') . ' · ' . $c->arrived_at->isoFormat('D MMM');
+        $etaText = null;
         $action = 'Catat keluar ›';
     } elseif (!empty($c->arrive_at)) {
         // jam tiba sudah dicatat (tombol Catat jam tiba), pemeriksaan belum disimpan
-        $etaText = 'Gate in ' . $c->arrive_at->format('H:i') . ' · pemeriksaan belum disimpan';
+        $etaText = null;
         $action = 'Lengkapi data ›';
     } elseif ($c->eta) {
         if ($c->eta_days < 0) {
@@ -75,6 +84,9 @@
                 @endif
             </dd>
         @endif
+        @if ($gateText)
+            <dt>Gate in</dt><dd class="sg-card__gate">@include('menu.exim-export.security.partials.icon', ['name' => 'check']){{ $gateText }}</dd>
+        @endif
         @if ($c->is_lcl)
             @if ($c->contno_fmt)
                 <dt>No. container</dt><dd class="sg-mono">{{ $c->contno_fmt }}</dd>
@@ -122,10 +134,22 @@
         </div>
     @endif
     <div class="sg-card__foot">
-        <span class="sg-card__eta {{ $c->status === 'late' ? 'is-late' : '' }}">
-            @include('menu.exim-export.security.partials.icon', ['name' => $c->arrived_at ? 'check' : 'clock']){{ $etaText }}
-        </span>
+        @if ($etaText)
+            <span class="sg-card__eta {{ $c->status === 'late' ? 'is-late' : '' }}">
+                @include('menu.exim-export.security.partials.icon', ['name' => $c->status === 'departed' ? 'check' : 'clock']){{ $etaText }}
+            </span>
+        @else
+            <span></span>
+        @endif
         <span class="sg-card__actions">
+            @if ($canCancel)
+                <button type="button" class="sg-card__cancel" data-cancel-open
+                    data-url="{{ route('security.gate.cancel', $c->contpk) }}" data-kind="{{ $c->is_lcl ? 'truk' : 'container' }}"
+                    data-ident="{{ $c->ident }}" data-sps="{{ $sps->pluck('idship')->implode(', ') }}" data-multi="{{ $sps->count() > 1 ? 1 : 0 }}"
+                    data-inat="{{ (!empty($c->arrive_at) ? $c->arrive_at : $c->arrived_at)->isoFormat('D MMM YYYY, HH:mm') }}">
+                    @include('menu.exim-export.security.partials.icon', ['name' => 'close'])Batalkan Container
+                </button>
+            @endif
             @if ($c->arrived_at && $ready)
                 <a class="sg-card__edit" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $c->contpk, 'edit' => 1])) }}" aria-label="Edit data {{ $c->ident ?: 'container' }}">
                     @include('menu.exim-export.security.partials.icon', ['name' => 'edit'])Edit

@@ -129,8 +129,9 @@ class NotifyStuffingComplete extends Command
      */
     private function leaveDue(?array $userpks, string $today)
     {
+        // truk / container batal (ContCancel) tidak dihitung
         $candidates = DB::table('export')
-            ->leftJoin('cont', 'cont.exportpk', '=', 'export.exportpk')
+            ->leftJoin('cont', fn($j) => \App\Services\ContCancel::joinActive($j->on('cont.exportpk', '=', 'export.exportpk')))
             ->where(function ($q) {
                 $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1);
             })
@@ -206,7 +207,8 @@ class NotifyStuffingComplete extends Command
         $arriveCol = Schema::hasColumn('cont', GateController::ARRIVE_COLUMN) ? GateController::ARRIVE_COLUMN : null;
         // lokasi tiba (MIF 1 / MIF 2) pilihan EXIM, ikut diingatkan kalau kolomnya sudah ada
         $mifCol = GateController::arriveMifReady() ? GateController::ARRIVE_MIF_COLUMN : null;
-        $conts = DB::table('cont')
+        // container batal tidak dihitung: SP yang containernya batal semua -> "Container belum dibuat" (EXIM tambah container baru)
+        $conts = \App\Services\ContCancel::active(DB::table('cont'))
             ->whereIn('exportpk', $exports->pluck('exportpk')->all())
             ->orderBy('contpk')
             ->get(array_filter(['contpk', 'exportpk', 'type', 'contno', 'nopol', 'actcontdate', $arriveCol, $mifCol]))

@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Session;
 use App\Models\Container;
 use App\Models\Export;
 use App\Models\Exportdt;
+use App\Services\ContCancel;
 use App\Services\LclTrip;
 use App\Services\ShipplanAccess;
 use App\Services\StuffingProgress;
@@ -178,7 +179,7 @@ class ShipplanController extends Controller
             return;
         }
         $col = GateController::TRIP_COLUMN;
-        $tripByExport = DB::table('cont')
+        $tripByExport = ContCancel::active(DB::table('cont'))
             ->whereIn('exportpk', $rows->pluck('exportpk')->all())
             ->where($col, '>', 0)
             ->pluck($col, 'exportpk');
@@ -186,7 +187,7 @@ class ShipplanController extends Controller
             return;
         }
         // semua SP aktif di truk-truk tsb (SP cancel / hasil gabung shipment tidak dihitung)
-        $members = DB::table('cont')
+        $members = ContCancel::active(DB::table('cont'))
             ->join('export', 'export.exportpk', '=', 'cont.exportpk')
             ->whereIn('cont.' . $col, $tripByExport->unique()->values()->all())
             ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
@@ -273,7 +274,7 @@ class ShipplanController extends Controller
         // container yang ditolak security harus diganti dulu (tidak boleh ditandai shipped)
         $contCols = Schema::getColumnListing('cont');
         if (in_array('gate_result', $contCols, true)
-            && DB::table('cont')->where('exportpk', $exportpk)->whereNotNull('actcontdate')->where('gate_result', 0)->exists()) {
+            && ContCancel::active(DB::table('cont'))->where('exportpk', $exportpk)->whereNotNull('actcontdate')->where('gate_result', 0)->exists()) {
             return response()->json([
                 'message' => 'Masih ada container yang ditolak security. Ganti container tersebut dulu sebelum complete shipment.',
             ], 422);
@@ -298,7 +299,8 @@ class ShipplanController extends Controller
         // container EXIM: selesai muat & tersegel (status list Complete, container Shipped, kartu terkunci)
         $closeCol = in_array('gate_close_at', $contCols, true) ? 'gate_close_at' : null;
         $sealed = 0;
-        foreach (DB::table('cont')->where('exportpk', $exportpk)->get() as $c) {
+        // container batal (ContCancel) tidak ikut disegel
+        foreach (ContCancel::active(DB::table('cont'))->where('exportpk', $exportpk)->get() as $c) {
             $at = ($closeCol && !empty($c->{$closeCol})) ? $c->{$closeCol} : now();
             $set = array_filter([
                 'start_ship' => empty($c->start_ship) ? $at : null,
@@ -356,7 +358,7 @@ class ShipplanController extends Controller
             return response()->json(['message' => $body['message'] ?? 'Gagal uncomplete shipment.'], $response->status());
         }
 
-        $opened = DB::table('cont')
+        $opened = ContCancel::active(DB::table('cont'))
             ->where('exportpk', $exportpk)
             ->where(fn($q) => $q->whereNotNull('segel')->orWhereNotNull('end_ship'))
             ->update(['segel' => null, 'end_ship' => null]);
@@ -688,7 +690,7 @@ class ShipplanController extends Controller
             abort(404, 'Data export tidak ditemukan.');
         }
 
-        $dtcont = DB::table('cont')->where('exportpk', $exportpk)->whereNotNull('start_ship')->count();
+        $dtcont = ContCancel::active(DB::table('cont'))->where('exportpk', $exportpk)->whereNotNull('start_ship')->count();
         $header->lockship = $dtcont ?? 0;
 
         $header->guserpk = DB::connection('mysql_akses')->table('user')->where('userpk', $header->userpk)->value('guserpk');
@@ -722,11 +724,20 @@ class ShipplanController extends Controller
         //untuk perhitungan 
         $total = $this->getContainerSummary((int) $exportpk);
 
-        // Untuk container
-        $container = DB::table('cont')
+        // Untuk container (truk / container batal tidak ikut kartu load carton; riwayatnya di bawah kartu & di modal Container)
+        $container = ContCancel::active(DB::table('cont'))
             ->leftJoin('fwd', 'fwd.fwdpk', 'cont.fwdpk')
             ->where('cont.exportpk', $exportpk)
             ->get();
+        $cancelledContainers = ContCancel::ready()
+            ? DB::table('cont')->leftJoin('fwd', 'fwd.fwdpk', 'cont.fwdpk')->where('cont.exportpk', $exportpk)
+                ->whereNotNull('cont.' . ContCancel::COLUMN)->orderBy('cont.' . ContCancel::COLUMN)
+                ->get(['cont.*', 'fwd.fwdnm'])
+                ->map(function ($c) {
+                    $c->cancel = $this->cancelInfo($c);
+                    return $c;
+                })
+            : collect();
 
         // riwayat container yang ditolak security lalu diganti (lihat replaceContainer)
         $gateHistory = Schema::hasTable(GateController::HISTORY_TABLE)
@@ -762,7 +773,7 @@ class ShipplanController extends Controller
 
         return view(
             'menu.exim-export.shipplan.detail_ship',
-            compact('header', 'container', 'exportpk', 'loadedCartons', 'total') + [
+            compact('header', 'container', 'exportpk', 'loadedCartons', 'total', 'cancelledContainers') + [
                 // mode lihat saja kalau shipment dibuat grup lain (kecuali Manager EXIM), lihat ShipplanAccess
                 'canEdit' => \App\Services\ShipplanAccess::canEdit($exportpk),
             ]
@@ -1256,8 +1267,12 @@ class ShipplanController extends Controller
     {
         // Entri tanpa contpk & tanpa field card sama sekali (mis. hanya berisi
         // foto dari index card yang sudah dihapus) bukan container -> abaikan.
-        $containers = array_filter($data['containers'] ?? [], function ($c) {
-            return is_array($c) && (
+        // truk / container batal (ContCancel) hanya riwayat: kiriman untuk container itu diabaikan
+        $cancelledPks = ContCancel::ready()
+            ? DB::table('cont')->where('exportpk', $data['exportpk'])->whereNotNull(ContCancel::COLUMN)->pluck('contpk')->map(fn($v) => (int) $v)->all()
+            : [];
+        $containers = array_filter($data['containers'] ?? [], function ($c) use ($cancelledPks) {
+            return is_array($c) && !in_array((int) ($c['contpk'] ?? 0), $cancelledPks, true) && (
                 !empty($c['contpk']) || array_key_exists('type', $c) || array_key_exists('contno', $c)
             );
         });
@@ -1438,7 +1453,8 @@ class ShipplanController extends Controller
     {
         $keptContpks = array_values(array_filter(array_column($containers, 'contpk')));
 
-        $removed = Container::where('exportpk', $exportpk)
+        // container batal (ContCancel) tidak pernah dihapus (riwayat)
+        $removed = ContCancel::active(Container::where('exportpk', $exportpk))
             ->when($keptContpks, fn($q) => $q->whereNotIn('contpk', $keptContpks))
             ->get(array_merge(['contpk', 'contno'], array_values(self::FOTO_COLUMNS)));
 
@@ -1446,7 +1462,9 @@ class ShipplanController extends Controller
             return;
         }
 
+        // exportpk ikut difilter supaya memakai index pack (exportpk, exportdtpk, contpk)
         $loaded = DB::connection('mysql_andon')->table('pack')
+            ->where('exportpk', $exportpk)
             ->whereIn('contpk', $removed->pluck('contpk'))
             ->distinct()
             ->pluck('contpk');
@@ -1856,6 +1874,11 @@ class ShipplanController extends Controller
         ]);
 
         $cont = DB::table('cont')->where('contpk', $validated['contpk'])->first();
+        if ($cont && ContCancel::isCancelled($cont)) {
+            return response()->json([
+                'message' => 'Truk / container ini sudah dibatalkan security dan tidak boleh dimuat. Tambahkan container baru.',
+            ], 422);
+        }
         if ($cont && isset($cont->gate_result) && (int) $cont->gate_result === 0) {
             return response()->json([
                 'message' => 'Container ini ditolak security dan tidak boleh dimuat. Ganti container terlebih dahulu.',
@@ -2280,6 +2303,29 @@ class ShipplanController extends Controller
         }
     }
 
+    // truk / container yang dibatalkan Security (ContCancel): jam keluar, alasan, petugas -> null kalau tidak batal
+    private function cancelInfo($c): ?array
+    {
+        if (!ContCancel::isCancelled($c)) {
+            return null;
+        }
+        $nrks = array_values(array_filter(array_map('trim', explode(',', (string) ($c->gate_cancel_guard ?? '')))));
+        $names = [];
+        if ($nrks) {
+            try {
+                $names = DB::connection('mysql_hrd')->table('kar')->whereIn('karid', $nrks)->pluck('nama', 'karid')->all();
+            } catch (\Throwable $e) {
+            }
+        }
+        return [
+            'at'     => Carbon::parse($c->gate_cancel_at)->format('d/m/Y H:i'),
+            'reason' => $c->gate_cancel_reason,
+            'guards' => array_map(fn($k) => trim($names[$k] ?? '') !== '' ? trim($names[$k]) . " ({$k})" : "NRK {$k}", $nrks),
+            'by'     => !empty($c->gate_cancel_userpk)
+                ? DB::connection('mysql_akses')->table('user')->where('userpk', $c->gate_cancel_userpk)->value('login') : null,
+        ];
+    }
+
     /**
      * Data tab Container Leave di modal shipment plan (baca saja, diisi security):
      * jam keluar, foto & video dokumentasi keluar, dan link dokumen cetak.
@@ -2347,10 +2393,12 @@ class ShipplanController extends Controller
                 'actcontdate',
             ], $gateCols, $this->ekspedisiReady() ? ['angpk'] : [],
                 GateController::arriveMifReady() ? [GateController::ARRIVE_MIF_COLUMN] : [],
-                array_intersect([GateController::ARRIVE_COLUMN], Schema::getColumnListing('cont'))))
+                array_intersect([GateController::ARRIVE_COLUMN], Schema::getColumnListing('cont')),
+                ContCancel::ready() ? ContCancel::COLUMNS : []))
             ->get()
             ->map(function ($c) {
                 $c->gate = $this->gateLeaveInfo($c);
+                $c->cancel = $this->cancelInfo($c);
                 // sudah tiba di gate (Catat jam tiba / Simpan pemeriksaan): lokasi tiba tidak wajib lagi
                 $c->arrived = !empty($c->actcontdate) || !empty($c->{GateController::ARRIVE_COLUMN} ?? null);
 
@@ -2374,6 +2422,10 @@ class ShipplanController extends Controller
                 return $c;
             });
 
+        // truk / container batal: riwayat terkunci di modal Container (tidak ikut form)
+        $cancelled = $containers->filter(fn($c) => $c->cancel)->values();
+        $containers = $containers->reject(fn($c) => $c->cancel)->values();
+
         return response()->json([
             'pebno'      => $export->pebno,
             'nobook'      => $export->nobook,
@@ -2394,6 +2446,7 @@ class ShipplanController extends Controller
             'remark'  => $export->remark,
             'plbpk'  => $export->plbpk,
             'containers' => $containers,
+            'cancelled_containers' => $cancelled,
             'OP'  => implode(', ', array_unique(array_map('trim', explode(',', $export->OP)))),
             'POno'  => $export->POno,
             'buyer' => implode(', ', array_unique(array_map('trim', explode(',', $export->buyer)))),
@@ -2411,7 +2464,7 @@ class ShipplanController extends Controller
             return null;
         }
         $col = GateController::TRIP_COLUMN;
-        $trip = DB::table('cont')->where('exportpk', $exportpk)->where($col, '>', 0)->value($col);
+        $trip = ContCancel::active(DB::table('cont'))->where('exportpk', $exportpk)->where($col, '>', 0)->value($col);
         if (!$trip) {
             return null;
         }
@@ -2534,7 +2587,7 @@ class ShipplanController extends Controller
         $header->ordno = $header->OP ?? '-';
         $isLocked = !empty($header->lockship) && (int) $header->lockship === 1;
 
-        $container = DB::table('cont')->where('exportpk', $exportpk)->get();
+        $container = ContCancel::active(DB::table('cont'))->where('exportpk', $exportpk)->get();
 
         $loadedCartons = collect();
         foreach ($container as $c) {
@@ -2637,7 +2690,8 @@ class ShipplanController extends Controller
         return DB::table('poexport')
             ->leftJoin('export', 'export.exportpk', '=', 'poexport.exportpk')
             ->leftJoin('vassal', 'vassal.vassalpk', '=', 'export.vassalpk')
-            ->leftJoin('cont', 'cont.exportpk', '=', 'export.exportpk')
+            // container batal (ContCancel) tidak ikut status shipment (Cont Leave / Complete / tipe container)
+            ->leftJoin('cont', fn($j) => ContCancel::joinActive($j->on('cont.exportpk', '=', 'export.exportpk')))
             ->select(
                 'export.exportpk',
                 'export.datecreate',
@@ -3157,7 +3211,7 @@ class ShipplanController extends Controller
 
         // BARU -- 1 export bisa punya LEBIH DARI 1 container, jadi ambil
         // semuanya (bukan cuma 1 lewat contpk seperti sebelumnya).
-        $conts = DB::table('cont')
+        $conts = ContCancel::active(DB::table('cont'))
             ->where('exportpk', $exportpk)
             ->orderBy('contpk')
             ->get();
@@ -3611,7 +3665,7 @@ class ShipplanController extends Controller
             abort(404, 'Export tidak ditemukan');
         }
 
-        $conts = DB::table('cont')
+        $conts = ContCancel::active(DB::table('cont'))
             ->where('exportpk', $exportpk)
             ->orderBy('contpk')
             ->get();
@@ -4204,7 +4258,7 @@ class ShipplanController extends Controller
     // satu-satunya container / truk LCL shipment plan: [cont, null] atau [null, pesan error]
     private function tripCont($exportpk): array
     {
-        $conts = DB::table('cont')->where('exportpk', $exportpk)->get();
+        $conts = ContCancel::active(DB::table('cont'))->where('exportpk', $exportpk)->get();
         if ($conts->isEmpty()) {
             return [null, $this->idship($exportpk) . ' belum punya container / truk LCL. Isi dulu di menu Container.'];
         }
@@ -4239,7 +4293,7 @@ class ShipplanController extends Controller
 
     private function truckQuery()
     {
-        return DB::table('cont')->join('export', 'export.exportpk', '=', 'cont.exportpk')
+        return ContCancel::active(DB::table('cont'))->join('export', 'export.exportpk', '=', 'cont.exportpk')
             ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
             ->select('cont.*', 'export.buyer', 'export.POno', 'export.contdate', 'export.userpk');
     }
@@ -4288,7 +4342,7 @@ class ShipplanController extends Controller
             ->limit(150)
             ->get();
         // SP dengan lebih dari 1 container / truk tidak bisa disatukan
-        $multi = DB::table('cont')->whereIn('exportpk', $cands->pluck('exportpk')->all())
+        $multi = ContCancel::active(DB::table('cont'))->whereIn('exportpk', $cands->pluck('exportpk')->all())
             ->selectRaw('exportpk, COUNT(*) n')->groupBy('exportpk')->having('n', '>', 1)->pluck('n', 'exportpk');
 
         return response()->json([

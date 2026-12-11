@@ -144,6 +144,7 @@ Route::middleware(['check'])->group(function () {
     Route::post('/security/gate/{contpk}/ocr-sim', [GateController::class, 'ocrSim'])->name('security.gate.ocr-sim');
     Route::post('/security/gate/{contpk}/media-delete', [GateController::class, 'deleteFoto'])->name('security.gate.media-delete');
     Route::post('/security/gate/{contpk}/out', [GateController::class, 'checkout'])->name('security.gate.out');
+    Route::post('/security/gate/{contpk}/cancel', [GateController::class, 'cancelTruck'])->name('security.gate.cancel');
     Route::post('/security/gate/{contpk}/update', [GateController::class, 'update'])->name('security.gate.update');
     Route::post('/security/gate/{contpk}/stuffing', [GateController::class, 'stuffing'])->name('security.gate.stuffing');
     Route::post('/security/gate/{contpk}/seal', [GateController::class, 'seal'])->name('security.gate.seal');
@@ -153,6 +154,7 @@ Route::middleware(['check'])->group(function () {
     Route::post('/security/gate/{contpk}/door/cancel', [GateDoorController::class, 'cancel'])->name('security.gate.door.cancel');
     // terima kedatangan pindahan MIF (security MIF tujuan)
     Route::post('/security/gate/{contpk}/door/receive', [GateDoorController::class, 'receive'])->name('security.gate.door.receive');
+    Route::post('/security/gate/{contpk}/door/move-cancel', [GateDoorController::class, 'cancelMove'])->name('security.gate.door.move.cancel');
     // selesai muat: truk meninggalkan pintu (pintu kosong), masih di pabrik menunggu gate out
     Route::post('/security/gate/{contpk}/door/finish', [GateDoorController::class, 'finish'])->name('security.gate.door.finish');
     // keluar cepat dari halaman Pintu: pilih jam keluar (dicek urutannya) lalu langsung simpan, tanpa data gate out

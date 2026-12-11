@@ -4613,6 +4613,7 @@
                         resetArrivalAndFotoLists();
                         // lokasi tiba per container (MIF 1 / MIF 2) + komposisi carton, lihat modalContainer
                         if (window.mcMif) window.mcMif.setData(data);
+                        if (window.mcCancelled) window.mcCancelled.render(data);   // riwayat truk / container batal
                         containerList.innerHTML = '';
                         if (data.containers && data.containers.length) {
                             data.containers.forEach(c => addContainerCard(c));
@@ -8013,6 +8014,70 @@
                         </div>
                     </div>
                 </div>
+
+                {{-- riwayat truk / container yang dibatalkan Security (App\Services\ContCancel): baca saja, carton sudah dikeluarkan --}}
+                @if (($cancelledContainers ?? collect())->isNotEmpty())
+                    <div class="shipment-card mt-2 ds-cancelled">
+                        <div class="shipment-header">
+                            <h4 class="shipment-title2 flex-fill"><i class="bi bi-slash-circle me-1"></i> Riwayat truk / container batal</h4>
+                            <span class="ds-cancelled__count">{{ $cancelledContainers->count() }}</span>
+                        </div>
+                        <div class="p-2">
+                            <div class="row g-3">
+                                @foreach ($cancelledContainers as $cc)
+                                    @php
+                                        $ccLcl = strtolower(trim((string) $cc->type)) === 'lcl';
+                                        $ccKind = $ccLcl ? 'Truk' : 'Container';
+                                        $ccIdent = $ccLcl ? ($cc->nopol ?: 'Pelat belum diisi') : ($cc->contno ?: 'No. container belum diisi');
+                                    @endphp
+                                    <div class="col-12 col-md-6 col-xl-4">
+                                        <div class="ds-cancelled__card" aria-disabled="true">
+                                            <span class="ds-cancelled__mark" aria-hidden="true">{{ strtoupper($ccKind) }} BATAL</span>
+                                            <div class="ds-cancelled__head">
+                                                <b>{{ $ccIdent }}</b>
+                                                <span class="ds-cancelled__type">{{ $cc->type ?: '-' }}</span>
+                                                <span class="ds-cancelled__badge">{{ $ccKind }} batal</span>
+                                            </div>
+                                            <dl class="ds-cancelled__meta">
+                                                <dt>Keluar</dt><dd>{{ $cc->cancel['at'] ?? '-' }}</dd>
+                                                <dt>Alasan</dt><dd>{{ ($cc->cancel['reason'] ?? null) ?: '-' }}</dd>
+                                                <dt>Security</dt>
+                                                <dd>{{ implode(', ', $cc->cancel['guards'] ?? []) ?: '-' }}@if (!empty($cc->cancel['by']))<span class="ds-cancelled__by"> · akun {{ $cc->cancel['by'] }}</span>@endif</dd>
+                                                @if (!empty($cc->actcontdate))
+                                                    <dt>Gate in</dt><dd>{{ \Carbon\Carbon::parse($cc->actcontdate)->format('d/m/Y H:i') }}</dd>
+                                                @endif
+                                                @if (!$ccLcl && $cc->nopol)
+                                                    <dt>Pelat</dt><dd>{{ $cc->nopol }}</dd>
+                                                @endif
+                                                @if ($cc->fwdnm)
+                                                    <dt>Forwarder</dt><dd>{{ $cc->fwdnm }}</dd>
+                                                @endif
+                                            </dl>
+                                            <p class="ds-cancelled__note">Carton sudah dikeluarkan otomatis dari {{ strtolower($ccKind) }} ini.</p>
+                                        </div>
+                                    </div>
+                                @endforeach
+                            </div>
+                        </div>
+                    </div>
+                    <style>
+                        .ds-cancelled .shipment-header { display: flex; align-items: center; gap: 8px; }
+                        .ds-cancelled .shipment-title2 { color: #B42318; }
+                        .ds-cancelled__count { min-width: 26px; padding: 2px 9px; border-radius: 999px; background: #FEE4E2; color: #B42318; font-size: .78rem; font-weight: 700; text-align: center; }
+                        .ds-cancelled__card { position: relative; overflow: hidden; height: 100%; padding: 14px 16px; border: 1px dashed #FDA29B; border-radius: 14px; background: #FEF3F2; color: #667085; cursor: not-allowed; }
+                        .ds-cancelled__card > *:not(.ds-cancelled__mark) { position: relative; z-index: 1; }
+                        .ds-cancelled__mark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transform: rotate(-14deg); font: 800 clamp(1.4rem, 3vw, 2.2rem)/1 system-ui, sans-serif; letter-spacing: .12em; color: rgba(180, 35, 24, .13); white-space: nowrap; pointer-events: none; }
+                        .ds-cancelled__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+                        .ds-cancelled__head b { font-family: ui-monospace, monospace; font-size: .95rem; color: #475467; text-decoration: line-through; text-decoration-color: rgba(180, 35, 24, .5); }
+                        .ds-cancelled__type { font-size: .72rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: #F2F4F7; color: #475467; }
+                        .ds-cancelled__badge { margin-left: auto; font-size: .72rem; font-weight: 700; padding: 2px 10px; border-radius: 999px; background: #B42318; color: #fff; }
+                        .ds-cancelled__meta { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0; font-size: .82rem; }
+                        .ds-cancelled__meta dt { font-weight: 600; color: #98A2B3; }
+                        .ds-cancelled__meta dd { margin: 0; color: #344054; overflow-wrap: anywhere; }
+                        .ds-cancelled__by { color: #98A2B3; }
+                        .ds-cancelled__note { margin: 10px 0 0; font-size: .75rem; color: #B42318; }
+                    </style>
+                @endif
 
 
                 <!-- Toaster -->

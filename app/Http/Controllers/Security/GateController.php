@@ -103,6 +103,7 @@ class GateController extends Controller
         'gate_guards'    => ['hl' => false],
         'gate_in_guards' => ['hl' => false],
         'gate_out_guards' => ['hl' => false],
+        'gate_cancel_guards' => ['hl' => false],   // security yang mencatat truk / container batal (cancelTruck)
     ];
     /**
      * Petugas security saat gate in (scan ID card / cari, HRD, maks MAX_GUARDS).
@@ -421,6 +422,8 @@ class GateController extends Controller
             'maxGuards'  => self::MAX_GUARDS,
             'inGuardsReady' => $this->inGuardsReady(),
             'checkNoteReady' => $this->checkNoteReady(),
+            'cancelReady' => \App\Services\ContCancel::ready(),
+            'transits'    => $this->transitList(),   // status "menuju MIF x" di header (partials/transit)
             'outGuardsReady' => $this->outGuardsReady(),
             'arriveReady' => $this->arriveReady(),
             'suggest'    => $selected && $ready ? $this->suggestions() : [],
@@ -707,6 +710,138 @@ class GateController extends Controller
             return response()->json(['message' => $msg], 422);
         }
         return response()->json($json);
+    }
+
+    /**
+     * POST security/gate/{contpk}/cancel : batalkan truk / container yang terlanjur masuk area MIF (barang belum ready).
+     * Input: gate_cancel_at (jam keluar), gate_cancel_guards[] (scan ID card security), gate_cancel_reason.
+     * Truk LCL / container gabungan: seluruh truk & semua SP-nya. Urutan:
+     *  1. ditolak kalau ada carton yang shipment-nya sudah terkunci (status 7, Set Complete -> Uncomplete dulu)
+     *  2. semua carton dikeluarkan dari truk / container lewat API unload Packing (total SP ikut diperbarui)
+     *  3. carton yang sudah stuffing kembali seperti semula: status 6 -> 4, scan stuffing & centang security dikosongkan
+     *     (sama dengan Batal stuffing di Packing List)
+     *  4. pintu stuffing yang masih terisi ditutup, baris cont ditandai batal (tidak dihapus, lihat ContCancel)
+     */
+    public function cancelTruck(Request $request, $contpk)
+    {
+        abort_unless(\App\Services\ContCancel::ready(), 503, 'Kolom pembatalan truk / container (gate_cancel_*) belum ada di table cont. Hubungi IT.');
+        $cont = $this->editableCont($contpk, true);
+        abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat (gate in).');
+        abort_if(!empty($cont->gate_out_at), 422, 'Truk / container ini sudah tercatat keluar, tidak bisa dibatalkan.');
+
+        $v = $request->validate([
+            'gate_cancel_at'     => 'required|date',
+            'gate_cancel_reason' => 'required|string|max:255',
+        ], [
+            'gate_cancel_at.required'     => 'Isi tanggal & jam keluar.',
+            'gate_cancel_at.date'         => 'Tanggal & jam keluar tidak valid.',
+            'gate_cancel_reason.required' => 'Tulis alasan truk / container keluar.',
+        ]);
+        $at = Carbon::parse($v['gate_cancel_at'])->second(0);
+        $inAt = Carbon::parse(!empty($cont->{self::ARRIVE_COLUMN} ?? null) ? $cont->{self::ARRIVE_COLUMN} : $cont->actcontdate)->second(0);
+        if ($at->gt(now()->addMinute())) {
+            throw ValidationException::withMessages(['gate_cancel_at' => ['Jam keluar tidak boleh lebih dari jam sekarang.']]);
+        }
+        if ($at->lt($inAt)) {
+            throw ValidationException::withMessages(['gate_cancel_at' => ['Jam keluar tidak boleh sebelum jam gate in (' . $inAt->isoFormat('D MMM HH:mm') . ').']]);
+        }
+        $guards = $this->validateGuards($request, 'gate_cancel_guards', true);
+        $reason = trim(preg_replace('/\s+/', ' ', $v['gate_cancel_reason']));
+
+        // seluruh truk: SP induk + semua SP di truk yang sama
+        $trip = $this->tripReady() ? (int) ($cont->{self::TRIP_COLUMN} ?? 0) : 0;
+        $conts = $trip > 0
+            ? DB::table('cont')->where(self::TRIP_COLUMN, $trip)->whereNull(\App\Services\ContCancel::COLUMN)->get(['contpk', 'exportpk'])
+            : collect([$cont]);
+        $pks = $conts->pluck('contpk')->map(fn($x) => (int) $x)->all();
+        $exps = $conts->pluck('exportpk')->map(fn($x) => (int) $x)->unique()->values()->all();
+        $idships = collect($exps)->map(fn($x) => 'SP' . str_pad($x, 4, '0', STR_PAD_LEFT))->implode(', ');
+
+        $andon = DB::connection('mysql_andon');
+        $packs = $andon->table('pack')->whereIn('exportpk', $exps)->whereIn('contpk', $pks)
+            ->get(['packpk', 'exportpk', 'contpk', 'carton', 'status', 'bundlepk', 'cekdate1']);
+        $locked = $packs->filter(fn($p) => (int) $p->status === 7);
+        if ($locked->isNotEmpty()) {
+            throw ValidationException::withMessages(['gate_cancel_reason' => [$locked->pluck('carton')->unique()->count()
+                . ' carton shipment-nya sudah terkunci (Set Complete). Minta EXIM Uncomplete shipment ' . $idships . ' dulu.']]);
+        }
+
+        // 2. semua carton keluar dari truk / container dulu (API unload Packing, sama dengan tombol Unload EXIM):
+        //    gagal -> belum ada yang berubah, truk / container belum dibatalkan
+        foreach ($packs->groupBy(fn($p) => $p->exportpk . '#' . $p->contpk) as $g) {
+            $err = $this->unloadViaPacking((int) $g->first()->exportpk, (int) $g->first()->contpk, $g->pluck('packpk')->map(fn($x) => (int) $x)->all());
+            if ($err) {
+                return response()->json(['success' => false, 'message' => 'Gagal mengeluarkan carton dari truk / container: ' . $err
+                    . ' Truk / container belum dibatalkan, coba lagi.'], 502);
+            }
+        }
+
+        // pengaman: API Packing bisa memakai database lain (mis. server uji) -> carton di database ini masih di container
+        $left = $packs->isEmpty() ? 0 : $andon->table('pack')->whereIn('exportpk', $exps)->whereIn('contpk', $pks)->count();
+        if ($left > 0) {
+            return response()->json(['success' => false, 'message' => "{$left} baris carton masih tercatat di truk / container setelah unload "
+                . '(database sistem Packing List berbeda dengan EXIM?). Truk / container belum dibatalkan, hubungi IT.'], 502);
+        }
+
+        // 3. carton yang sudah stuffing kembali seperti semula (Batal stuffing Packing List: 6 -> 4, scan & ceklis dikosongkan)
+        $stuffed = $packs->filter(fn($p) => (int) $p->status === 6 || !empty($p->cekdate1));
+        if ($stuffed->isNotEmpty()) {
+            $andon->transaction(function () use ($andon, $stuffed) {
+                foreach ($stuffed->pluck('packpk')->chunk(1000) as $chunk) {
+                    $andon->table('pack')->whereIn('packpk', $chunk->all())->where('status', '<', 7)
+                        ->update(['status' => DB::raw('CASE WHEN status = 6 THEN 4 ELSE status END'), 'datescan' => null, 'cekdate1' => null, 'cekdate2' => null]);
+                }
+                $bundles = $stuffed->pluck('bundlepk')->filter()->unique()->values();
+                if ($bundles->isNotEmpty()) {
+                    $andon->table('carton_bundle')->whereIn('bundlepk', $bundles->all())->update(['datescan' => null, 'cekdate1' => null, 'cekdate2' => null]);
+                }
+            });
+        }
+
+        // 4. pintu stuffing ditutup, container ditandai batal
+        DB::transaction(function () use ($pks, $at, $reason, $guards) {
+            foreach ($pks as $pk) {
+                $this->closeVisit($pk, 'keluar', $at, ['catatan' => mb_substr('Truk / container batal: ' . $reason, 0, 255)]);
+                $this->closeReceived($pk, $at);
+            }
+            DB::table('cont')->whereIn('contpk', $pks)->update([
+                'gate_cancel_at'      => $at->format('Y-m-d H:i:00'),
+                'gate_cancel_reason'  => $reason,
+                'gate_cancel_guard'   => $guards,
+                'gate_cancel_userpk'  => Session::get('userpk'),
+                'gate_cancel_created' => now(),
+            ]);
+        });
+
+        $ctn = $packs->map(fn($p) => !empty($p->bundlepk) ? 'b' . $p->bundlepk : $p->contpk . '|' . $p->carton)->unique()->count();
+        return response()->json([
+            'success'  => true,
+            'message'  => "Truk / container {$idships} dibatalkan." . ($packs->isNotEmpty() ? " {$ctn} carton dikeluarkan dari container." : ''),
+            'redirect' => route('security.gate.index', ['filter' => 'arrived', 'cancelled' => 1]),
+        ]);
+    }
+
+    // unload carton lewat API Packing (sama dengan ShipplanController::callUnloadApi), total shipment ikut diperbarui; null = berhasil
+    protected function unloadViaPacking(int $exportpk, int $contpk, array $packpks): ?string
+    {
+        if (!$packpks) {
+            return null;
+        }
+        try {
+            $res = \Illuminate\Support\Facades\Http::packing()->timeout(60)->acceptJson()
+                ->post(rtrim((string) config('services.packing.url'), '/') . '/api/packing/unload-carton-from-container',
+                    ['packpk' => $packpks, 'exportpk' => $exportpk, 'contpk' => $contpk]);
+        } catch (\Throwable $e) {
+            return 'Sistem Packing List tidak bisa dihubungi.';
+        }
+        $body = $res->json() ?: [];
+        if (!$res->successful()) {
+            return $body['message'] ?? ('HTTP ' . $res->status());
+        }
+        if (isset($body['totqty'], $body['totctn'])) {
+            DB::table('export')->where('exportpk', $exportpk)->update(array_intersect_key($body, array_flip(['totqty', 'totnw', 'totgw', 'totvol', 'totctn'])));
+        }
+        return null;
     }
 
     /**
@@ -1545,7 +1680,8 @@ class GateController extends Controller
             $cols[] = DB::raw('TRIM(ang.angnm) AS ekspedisinm');
         }
 
-        return DB::table('cont')
+        // truk / container batal (ContCancel) tidak tampil lagi di Security (riwayatnya di modal Container EXIM)
+        return \App\Services\ContCancel::active(DB::table('cont'))
             ->join('export', 'export.exportpk', '=', 'cont.exportpk')
             ->leftJoin('fwd', 'fwd.fwdpk', '=', 'cont.fwdpk')
             ->when($withEkspedisi, fn($q) => $q->leftJoin('ang', 'ang.angpk', '=', 'cont.angpk'))
@@ -2543,6 +2679,56 @@ class GateController extends Controller
     }
 
     // acuan container di papan pintu: no. container, LCL pakai pelat truk
+    /**
+     * Truk / container yang sedang dalam perjalanan pindah MIF (tombol Pindah MIF sudah ditekan, MIF tujuan belum
+     * Terima kedatangan): kunjungan terakhir berstatus 'pindah' (sama dengan transitVisit). Untuk header semua akun security.
+     * -> [{contpk, ident, lcl, from, to, at, sps}], terbaru dulu; container keluar / batal tidak ikut.
+     */
+    protected function transitList(): array
+    {
+        if (!$this->doorsReady()) {
+            return [];
+        }
+        try {
+            $rows = \App\Services\ContCancel::active(DB::table(self::STUFFING_TABLE . ' as s')
+                ->join('cont', 'cont.contpk', '=', 's.contpk'))
+                // kunjungan terakhir tiap container (tanpa batas tanggal: pindah dari pintu memakai jam masuk pintu yang bisa lama)
+                ->whereIn('s.stfpk', fn($q) => $q->selectRaw('MAX(stfpk)')->from(self::STUFFING_TABLE)->groupBy('contpk'))
+                ->where('s.status', 'pindah')
+                ->where(fn($q) => $q->whereNull('s.aktif')->orWhere('s.aktif', '<>', 1))
+                ->whereNull('cont.gate_out_at')
+                ->orderByDesc('s.keluar_at')
+                ->get(['s.contpk', 's.mif', 's.tujuan_mif', 's.keluar_at', 'cont.contno', 'cont.nopol', 'cont.type']);
+        } catch (\Throwable $e) {
+            return [];
+        }
+        // jumlah SP per truk (truk LCL / container gabungan dicatat di SP induk)
+        $sps = $this->tripReady() && $rows->isNotEmpty()
+            ? DB::table('cont')->whereIn(self::TRIP_COLUMN, $rows->pluck('contpk')->all())->groupBy(self::TRIP_COLUMN)
+                ->selectRaw(self::TRIP_COLUMN . ' AS trip, COUNT(*) AS n')->pluck('n', 'trip')
+            : collect();
+        return $rows->map(fn($r) => (object) [
+            'contpk' => (int) $r->contpk,
+            'ident'  => $this->identOf($r),
+            'lcl'    => $this->isLcl($r),
+            'from'   => (int) $r->mif,
+            'to'     => (int) $r->tujuan_mif,
+            'at'     => $r->keluar_at ? Carbon::parse($r->keluar_at) : null,
+            'sps'    => (int) ($sps[$r->contpk] ?? 1),
+        ])->values()->all();
+    }
+
+    // event realtime "transit": badge pindah MIF di header semua tablet langsung diperbarui (Pindah / Terima / Batalkan pindah)
+    protected function pushTransit($cont, string $action): void
+    {
+        try {
+            \App\Support\Realtime::push('transit', ['contpk' => (int) $cont->contpk, 'exportpk' => (int) $cont->exportpk, 'action' => $action,
+                'by' => \App\Support\Realtime::by()]);
+        } catch (\Throwable $e) {
+            // realtime tidak boleh menggagalkan aksi
+        }
+    }
+
     protected function identOf($c): string
     {
         $ident = $this->isLcl($c) ? $c->nopol : $this->formatContNo($c->contno);
@@ -3045,6 +3231,7 @@ class GateController extends Controller
 
         $cont = DB::table('cont')->where('contpk', (int) $contpk)->first();
         abort_unless($cont, 404, 'Container tidak ditemukan.');
+        abort_if(\App\Services\ContCancel::isCancelled($cont), 422, 'Truk / container ini sudah dibatalkan.');
         abort_if(!$afterArrival && !empty($cont->actcontdate), 422, 'Kedatangan container ini sudah tercatat.');
         $this->guardTrip($cont);
 
@@ -3056,6 +3243,7 @@ class GateController extends Controller
     {
         $cont = DB::table('cont')->where('contpk', (int) $contpk)->first();
         abort_unless($cont, 404, 'Container tidak ditemukan.');
+        abort_if(\App\Services\ContCancel::isCancelled($cont), 422, 'Truk / container ini sudah dibatalkan.');
         $this->guardTrip($cont);
         $this->syncTrip($cont->contpk);
 

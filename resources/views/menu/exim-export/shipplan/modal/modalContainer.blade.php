@@ -78,7 +78,23 @@
                 #modalCreateContainer .mc-mif-hint { margin-top: 6px; }
                 #modalCreateContainer .mc-mif-hint.is-error { color: #D92D20; font-weight: 600; }
                 #modalCreateContainer .mc-req { color: #D92D20; }
-            </style>
+            
+    /* truk / container batal (mcCancelled): kartu riwayat terkunci + watermark */
+    .mc-cancelled { margin-top: 14px; }
+    .mc-cancelled__title { font-size: .74rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #B42318; margin-bottom: 8px; }
+    .mc-cancelled__card { position: relative; overflow: hidden; padding: 14px 16px; margin-bottom: 10px; border: 1px dashed #FDA29B; border-radius: 12px; background: #FEF3F2; color: #667085; cursor: not-allowed; user-select: text; }
+    .mc-cancelled__card > *:not(.mc-cancelled__mark) { position: relative; z-index: 1; }
+    .mc-cancelled__mark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transform: rotate(-14deg); font: 800 clamp(1.4rem, 4vw, 2.4rem)/1 system-ui, sans-serif; letter-spacing: .12em; color: rgba(180, 35, 24, .13); white-space: nowrap; pointer-events: none; }
+    .mc-cancelled__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .mc-cancelled__head b { font-family: ui-monospace, monospace; font-size: .95rem; color: #475467; text-decoration: line-through; text-decoration-color: rgba(180, 35, 24, .5); }
+    .mc-cancelled__type { font-size: .72rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: #F2F4F7; color: #475467; }
+    .mc-cancelled__badge { margin-left: auto; font-size: .72rem; font-weight: 700; padding: 2px 10px; border-radius: 999px; background: #B42318; color: #fff; }
+    .mc-cancelled__meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: .8rem; }
+    .mc-cancelled__meta dt { font-weight: 600; color: #98A2B3; }
+    .mc-cancelled__meta dd { margin: 0; color: #344054; overflow-wrap: anywhere; }
+    .mc-cancelled__by { color: #98A2B3; }
+    .mc-cancelled__note { margin: 8px 0 0; font-size: .74rem; color: #B42318; }
+</style>
             <div class="mc-header">
                 <div class="mc-header-icon"><i class="bi bi-box-seam"></i></div>
                 <div class="mc-header-text">
@@ -166,6 +182,8 @@
                             </div>
 
                             <div id="containerList" class="container-list"></div>
+                            {{-- truk / container yang dibatalkan Security: riwayat terkunci, tidak ikut form (mcCancelled) --}}
+                            <div id="containerCancelled" class="mc-cancelled" hidden></div>
 
                             <button type="button" class="btn-add-container" id="btnAddContainer">
                                 <i class="bi bi-plus-circle-fill"></i> Tambah Container
@@ -778,5 +796,42 @@
                 });
             },
         };
+    })();
+
+    /**
+     * Truk / container yang dibatalkan Security (detail_json.cancelled_containers, lihat App\Services\ContCancel):
+     * kartu riwayat terkunci berwatermark, tanpa isian (tidak terkirim saat simpan). Panggil mcCancelled.render(detail_json).
+     */
+    window.mcCancelled = (function() {
+        const box = document.getElementById('containerCancelled');
+        const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        function render(data) {
+            if (!box) return;
+            const list = (data && data.cancelled_containers) || [];
+            box.hidden = !list.length;
+            if (!list.length) { box.innerHTML = ''; return; }
+            box.innerHTML = `<div class="mc-cancelled__title"><i class="bi bi-slash-circle"></i> Riwayat truk / container batal (${list.length})</div>`
+                + list.map(c => {
+                    const lcl = String(c.type || '').toLowerCase() === 'lcl';
+                    const kind = lcl ? 'TRUK' : 'CONTAINER';
+                    const ident = lcl ? (c.nopol || 'Pelat belum diisi') : (c.contno || 'No. container belum diisi');
+                    const k = c.cancel || {};
+                    return `<div class="mc-cancelled__card" aria-disabled="true">
+                        <span class="mc-cancelled__mark" aria-hidden="true">${kind} BATAL</span>
+                        <div class="mc-cancelled__head"><b>${esc(ident)}</b><span class="mc-cancelled__type">${esc(c.type || '-')}</span>
+                            <span class="mc-cancelled__badge">${kind === 'TRUK' ? 'Truk' : 'Container'} batal</span></div>
+                        <dl class="mc-cancelled__meta">
+                            <dt>Keluar</dt><dd>${esc(k.at || '-')}</dd>
+                            <dt>Alasan</dt><dd>${esc(k.reason || '-')}</dd>
+                            <dt>Security</dt><dd>${esc((k.guards || []).join(', ') || '-')}${k.by ? ` <span class="mc-cancelled__by">· akun ${esc(k.by)}</span>` : ''}</dd>
+                            ${!lcl && c.nopol ? `<dt>Pelat</dt><dd>${esc(c.nopol)}</dd>` : ''}
+                        </dl>
+                        <p class="mc-cancelled__note">Carton sudah dikeluarkan otomatis. Tambahkan container baru di atas.</p>
+                    </div>`;
+                }).join('');
+        }
+        const modal = document.getElementById('modalCreateContainer');
+        if (modal) modal.addEventListener('hidden.bs.modal', () => render(null));
+        return { render };
     })();
 </script>

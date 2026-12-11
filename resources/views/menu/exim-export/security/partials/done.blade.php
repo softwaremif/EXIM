@@ -142,9 +142,11 @@
         <div class="sg-section__head">
             <h2 class="sg-section__title">Ringkasan</h2>
             @if ($ready)
-                <a class="sg-btn sg-btn--sm" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $s->contpk, 'edit' => 1])) }}">
-                    @include('menu.exim-export.security.partials.icon', ['name' => 'edit']) Edit data
-                </a>
+                <span class="sg-section__actions">
+                    <a class="sg-btn sg-btn--sm" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $s->contpk, 'edit' => 1])) }}">
+                        @include('menu.exim-export.security.partials.icon', ['name' => 'edit']) Edit data
+                    </a>
+                </span>
             @endif
         </div>
         @if ($s->edited_at)

@@ -51,6 +51,7 @@ class GateDoorController extends GateController
             'posMif'  => $pos,
             'history' => $this->dockHistory(),
             'login'   => Session::get('login'),
+            'transits' => $this->transitList(),   // status pindah MIF di header (partials/transit)
         ]);
     }
 
@@ -182,7 +183,62 @@ class GateDoorController extends GateController
             DB::table(self::STUFFING_TABLE)->where('stfpk', $stfpk)->update(['foto' => json_encode($saved)]);
         }
 
+        $this->pushTransit($cont, 'move');   // badge "menuju MIF x" langsung muncul di header tablet lain
         return response()->json(['success' => true, 'message' => "Container dicatat pindah dari MIF {$from} ke MIF {$v['tujuan_mif']}."]);
+    }
+
+    /**
+     * Batalkan pindah (truk / container tidak jadi pindah): hanya security MIF asal (yang menekan Pindah MIF), selama MIF
+     * tujuan belum Terima kedatangan. Data pindah dihapus / dikembalikan:
+     *  - pindah dari pintu: kunjungan pintu aktif lagi seperti semula; pintunya sudah dipakai container lain -> pintu
+     *    dikosongkan (status batal), container tetap tercatat di MIF asal tanpa pintu
+     *  - pindah tanpa pintu (area / baru tiba): baris pindah dihapus, catatan "diterima" yang ikut ditutup dibuka lagi
+     *  - foto dokumentasi pindah dihapus
+     */
+    public function cancelMove(Request $request, $contpk)
+    {
+        $cont = $this->stuffableCont($contpk);
+        $state = $this->stuffingState($cont);
+        abort_unless($state->transit, 422, 'Container ini tidak sedang dalam perjalanan pindah MIF (mungkin sudah diterima MIF tujuan).');
+        $row = DB::table(self::STUFFING_TABLE)->where('contpk', $cont->contpk)->orderByDesc('stfpk')->first();
+        abort_unless($row && $row->status === 'pindah' && (int) $row->aktif !== 1, 422, 'Data pindah tidak ditemukan. Muat ulang halaman.');
+        $this->ensurePos((int) $row->mif);
+
+        $files = json_decode((string) ($row->foto ?? ''), true);
+        if (!is_array($files) || !$files) {
+            $files = array_map('basename', glob($this->mediaFolder($cont->contpk) . "/pindah_{$row->stfpk}_*") ?: []);
+        }
+
+        $restored = DB::transaction(function () use ($row) {
+            if ((int) $row->pintu > 0) {
+                $busy = DB::table(self::STUFFING_TABLE)->where('mif', $row->mif)->where('pintu', $row->pintu)->where('aktif', 1)->exists();
+                $reset = ['tujuan_mif' => null] + ($this->visitFotoReady() ? ['foto' => null] : []);
+                if ($busy) {
+                    DB::table(self::STUFFING_TABLE)->where('stfpk', $row->stfpk)->update($reset + [
+                        'status'  => 'batal',
+                        'catatan' => \Illuminate\Support\Str::limit('Batal pindah ke MIF ' . $row->tujuan_mif . ', pintu sudah dipakai container lain', 255, ''),
+                    ]);
+                    return 'area';
+                }
+                DB::table(self::STUFFING_TABLE)->where('stfpk', $row->stfpk)->update($reset + [
+                    'status' => 'aktif', 'aktif' => 1, 'keluar_at' => null, 'keluar_userpk' => null, 'catatan' => null,
+                ]);
+                return 'door';
+            }
+            DB::table(self::STUFFING_TABLE)->where('stfpk', $row->stfpk)->delete();
+            if ($row->keluar_at) {
+                DB::table(self::STUFFING_TABLE)->where('contpk', $row->contpk)->where('status', 'diterima')->where('keluar_at', $row->keluar_at)
+                    ->update(['keluar_at' => null, 'keluar_userpk' => null]);
+            }
+            return 'area';
+        });
+        foreach ($files as $f) {
+            $this->deleteMedia($cont->contpk, is_string($f) ? basename($f) : null);
+        }
+
+        $this->pushTransit($cont, 'cancel');
+        $where = $restored === 'door' ? 'kembali di ' . self::doorLabel((int) $row->mif, (int) $row->pintu) . " MIF {$row->mif}" : "tetap di MIF {$row->mif}";
+        return response()->json(['success' => true, 'message' => "Pindah ke MIF {$row->tujuan_mif} dibatalkan, container {$where}."]);
     }
 
     /**
@@ -208,6 +264,7 @@ class GateDoorController extends GateController
             'aktif'        => null,
         ]);
 
+        $this->pushTransit($cont, 'receive');   // badge pindah di header tablet lain langsung hilang
         return response()->json(['success' => true, 'message' => "Kedatangan diterima di MIF {$to}. Aktifkan pintu untuk mulai stuffing."]);
     }
 
@@ -328,6 +385,7 @@ class GateDoorController extends GateController
         }
         abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat (gate in).');
         abort_if(!empty($cont->gate_out_at), 422, 'Container ini sudah keluar pabrik.');
+        abort_if(\App\Services\ContCancel::isCancelled($cont), 422, 'Truk / container ini sudah dibatalkan.');
         abort_if($this->isRejected($cont), 422, 'Container tidak lulus pemeriksaan, tidak ada stuffing.');
         return $cont;
     }

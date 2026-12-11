@@ -927,3 +927,60 @@ a.sg-step__label { color: inherit; text-decoration: none; }
 .sg-check-note { margin-top: var(--space-3); padding: var(--space-3) var(--space-4); border-left: 3px solid var(--info); border-radius: var(--radius-sm); background: var(--info-soft); }
 .sg-check-note strong { display: block; font-size: 13px; color: var(--info); }
 .sg-check-note p { margin: 2px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Batalkan truk / container (partials/cancel) */
+.sg-section__actions { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.sg-cancel .sg-scan__panel { max-width: 560px; }
+.sg-cancel__list { margin: 4px 0 0; padding-left: 18px; font-size: 14px; line-height: 20px; }
+.sg-cancel__list li + li { margin-top: 2px; }
+.sg-cancel__actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: var(--space-3); }
+/* kartu daftar: jam gate in & periksa di rincian; tombol Batalkan truk / container di sebelah Edit (partials/card) */
+.sg-card__gate { display: inline-flex; align-items: center; gap: var(--space-1); font-weight: 600; color: var(--ok); }
+.sg-card__gate .sg-icon { width: 16px; height: 16px; flex: none; }
+.sg-card__actions { flex-wrap: wrap; justify-content: flex-end; }
+.sg-card__cancel { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: var(--space-1); min-height: 36px; padding: 0 var(--space-3); border: 1px solid var(--danger); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--danger); font: 600 13px/18px var(--font-sans); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.sg-card__cancel:active { background: var(--danger-soft); }
+.sg-card__cancel .sg-icon { width: 16px; height: 16px; }
+
+/* Header: truk / container dalam perjalanan pindah MIF (partials/transit) -- satu badge ringkas + daftar saat diketuk */
+.sg-transit { position: relative; display: flex; align-items: center; min-width: 0; flex: 0 1 auto; }
+.sg-transit:empty { display: none; }
+.sg-transit__btn { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 300px; height: 44px; padding: 0 var(--space-2) 0 var(--space-1); border: 1px solid color-mix(in srgb, var(--signal) 60%, var(--line)); border-radius: var(--radius-pill); background: var(--signal-soft); color: var(--ink); font: inherit; cursor: pointer; animation: sg-transit-in .35s ease-out; -webkit-tap-highlight-color: transparent; }
+.sg-transit__btn[aria-expanded="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal) 35%, transparent); }
+.sg-transit__lane { position: relative; flex: none; width: 52px; height: 24px; overflow: hidden; }
+.sg-transit__lane::before { content: ""; position: absolute; left: 0; right: 0; bottom: 3px; height: 2px; background: repeating-linear-gradient(90deg, var(--signal-ink) 0 6px, transparent 6px 11px); opacity: .45; animation: sg-transit-road .6s linear infinite; }
+.sg-transit__truck { position: absolute; bottom: 4px; left: 0; width: 28px; height: 16px; animation: sg-transit-drive 2.6s ease-in-out infinite; }
+.sg-transit__truck .t-box { fill: var(--signal); stroke: var(--signal-ink); stroke-width: 1.2; }
+.sg-transit__truck .t-cab { fill: var(--surface-raised); stroke: var(--signal-ink); stroke-width: 1.2; stroke-linejoin: round; }
+.sg-transit__truck .t-win { fill: var(--info-soft); }
+.sg-transit__truck .t-wheel { fill: var(--ink); animation: sg-transit-bump .3s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
+.sg-transit__truck .t-hub { fill: var(--surface-raised); }
+.sg-transit__text { display: flex; flex-direction: column; min-width: 0; text-align: left; line-height: 16px; }
+.sg-transit__text strong { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-transit__text small { font-size: 11px; color: var(--signal-ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-transit__count { flex: none; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--signal); color: var(--on-signal); font: 700 12px/1 var(--font-sans); }
+/* daftar saat badge diketuk */
+.sg-transit__panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 40; width: min(360px, calc(100vw - 24px)); max-height: 60vh; overflow-y: auto; padding: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); box-shadow: 0 12px 32px rgba(16, 24, 40, .18); }
+.sg-transit__head { margin: 2px 6px 6px; font-size: 12px; color: var(--ink-muted); }
+.sg-transit__row { display: flex; align-items: center; gap: var(--space-3); min-height: 52px; padding: 6px 8px; border-radius: var(--radius-sm); color: var(--ink); text-decoration: none; }
+.sg-transit__row:hover, .sg-transit__row:focus-visible { background: var(--surface-sunken); }
+.sg-transit__row + .sg-transit__row { border-top: 1px solid var(--line); }
+.sg-transit__kind { flex: none; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--info-soft); color: var(--info); font: 700 10px/16px var(--font-sans); letter-spacing: .03em; }
+.sg-transit__kind.is-lcl { background: var(--signal-soft); color: var(--signal-ink); }
+.sg-transit__info { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 18px; }
+.sg-transit__info strong { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-transit__info small { font-size: 12px; color: var(--ink-muted); }
+.sg-transit__route { flex: none; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--signal-soft); color: var(--signal-ink); font: 600 12px/18px var(--font-sans); white-space: nowrap; }
+@keyframes sg-transit-drive { 0% { transform: translateX(-28px); } 45%, 55% { transform: translateX(12px); } 100% { transform: translateX(52px); } }
+@keyframes sg-transit-road { to { background-position: -11px 0; } }
+@keyframes sg-transit-bump { to { transform: translateY(-0.6px); } }
+@keyframes sg-transit-in { from { opacity: 0; transform: translateY(-4px); } }
+/* layar sempit: badge cukup truk bergerak + angka; detail di daftar */
+@media (max-width: 900px) { .sg-transit__text small { display: none; } .sg-transit__btn { max-width: 210px; } }
+@media (max-width: 560px) { .sg-transit__text { display: none; } .sg-transit__btn { padding-right: var(--space-1); } }
+@media (prefers-reduced-motion: reduce) { .sg-transit__truck, .sg-transit__lane::before, .sg-transit__truck .t-wheel { animation: none; } .sg-transit__truck { transform: translateX(12px); } }
+/* tombol header yang disembunyikan (suara dialog, layar penuh); JS tetap bisa memunculkan atribut hidden-nya, kelas ini menang */
+.sg-appbar__hidden { display: none !important; }
+/* batalkan pindah MIF (kartu Lokasi stuffing, security MIF asal selama dalam perjalanan) */
+.sg-door__undo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border: 1px dashed var(--danger); border-radius: var(--radius-md); background: var(--danger-soft); }
+.sg-door__undo p { flex: 1 1 260px; margin: 0; font-size: 14px; line-height: 20px; }

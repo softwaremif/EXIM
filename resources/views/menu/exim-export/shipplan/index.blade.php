@@ -6313,6 +6313,7 @@
                         stage = 'containers';
                         // lokasi tiba per container (MIF 1 / MIF 2) + komposisi carton, lihat modalContainer
                         if (window.mcMif) window.mcMif.setData(data);
+                        if (window.mcCancelled) window.mcCancelled.render(data);   // riwayat truk / container batal
                         containerList.innerHTML = '';
                         if (data.containers && data.containers.length) {
                             // simpan URL foto lama (kalau ada) ke Map DULUAN, dipakai syncContainerFotoTab().

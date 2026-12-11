@@ -109,7 +109,7 @@ class ShipplanController extends Controller
         $incoming = $last->filter(fn($r) => $r->status === 'pindah' && !$active->contains('contpk', $r->contpk))
             ->map(fn($r) => ['contpk' => (int) $r->contpk, 'exportpk' => (int) $r->exportpk, 'mif' => (int) $r->mif, 'tujuan_mif' => (int) $r->tujuan_mif, 'at' => $r->keluar_at])
             ->values();
-        $waiting = DB::table('cont')->join('export', 'export.exportpk', '=', 'cont.exportpk')
+        $waiting = \App\Services\ContCancel::active(DB::table('cont'))->join('export', 'export.exportpk', '=', 'cont.exportpk')
             ->whereNotNull('cont.actcontdate')->whereNull('cont.gate_out_at')
             ->where('cont.actcontdate', '>=', now()->subDays(14))
             ->where(fn($q) => $q->whereNull('cont.gate_result')->orWhere('cont.gate_result', '<>', 0))
@@ -156,6 +156,12 @@ class ShipplanController extends Controller
                 'success' => false,
                 'message' => 'Container tidak ditemukan / tidak terdaftar pada shipment plan ini.',
             ], 404);
+        }
+        if (\App\Services\ContCancel::isCancelled($contRow)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Truk / container ini sudah dibatalkan security, tidak bisa mulai / selesai stuffing.',
+            ], 422);
         }
 
         $updateData = [];
@@ -245,7 +251,8 @@ class ShipplanController extends Controller
  
         $contsByExport = $exports->isEmpty()
             ? collect()
-            : DB::table('cont')
+            // truk / container batal (ContCancel) tidak dikirim ke Packing: tidak bisa di-stuffing / dimuat lagi
+            : \App\Services\ContCancel::active(DB::table('cont'))
                 ->leftJoin('fwd', 'fwd.fwdpk', 'cont.fwdpk')
                 ->whereIn('cont.exportpk', $exports->pluck('exportpk'))
                 ->orderBy('cont.contno')

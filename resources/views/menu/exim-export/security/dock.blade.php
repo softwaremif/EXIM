@@ -41,6 +41,8 @@
             Pintu
             <span class="sg-appbar__sub">{{ now()->isoFormat('dddd, D MMM YYYY') }} · diperbarui {{ now()->format('H:i') }}</span>
         </h1>
+        {{-- truk / container dalam perjalanan pindah MIF (hilang setelah Terima kedatangan; papan dimuat ulang realtime) --}}
+        @include('menu.exim-export.security.partials.transit')
         <span class="sg-appbar__shift">{{ $login }}</span>
         <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" onclick="location.reload()" aria-label="Muat ulang" title="Muat ulang">@include('menu.exim-export.security.partials.icon', ['name' => 'refresh'])</button>
     </header>
@@ -442,7 +444,7 @@
     setInterval(() => { if (document.visibilityState === 'visible' && !touched) location.reload(); }, 60000);
     // realtime websocket: pintu / container berubah di perangkat lain -> papan langsung diperbarui
     window.ShipRT.on((ev, d) => {
-        if (ev === 'cont' && !d.self && !touched) setTimeout(() => { if (!touched) location.reload(); }, 300 + Math.random() * 700);
+        if ((ev === 'cont' || ev === 'transit') && !d.self && !touched) setTimeout(() => { if (!touched) location.reload(); }, 300 + Math.random() * 700);
     });
 })();
 </script>

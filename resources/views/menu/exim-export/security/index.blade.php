@@ -54,6 +54,8 @@
             Container masuk
             <span class="sg-appbar__sub">{{ now()->isoFormat('dddd, D MMM YYYY') }}</span>
         </h1>
+        {{-- truk / container dalam perjalanan pindah MIF (hilang setelah Terima kedatangan) --}}
+        @include('menu.exim-export.security.partials.transit')
         <span class="sg-appbar__shift">{{ $login }}</span>
         {{-- indikator sinyal: kualitas koneksi perangkat ke server (ping berkala, skrip "indikator sinyal" di bawah);
              browser tidak bisa membaca kekuatan sinyal WiFi langsung. Ketuk = ukur ulang --}}
@@ -81,7 +83,8 @@
             <span data-copy-icon="off" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'download-off'])</span>
         </button>
         {{-- suara dialog konfirmasi / alert, disimpan per perangkat (dialogSound di bawah) --}}
-        <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" id="btnSound" aria-pressed="true" aria-label="Matikan suara dialog" title="Suara dialog: nyala">
+        {{-- tombol suara & layar penuh disembunyikan dari header (security-gate.css .sg-appbar__hidden); fungsinya tetap --}}
+        <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon sg-appbar__hidden" id="btnSound" aria-pressed="true" aria-label="Matikan suara dialog" title="Suara dialog: nyala">
             <span data-sound-icon="on">@include('menu.exim-export.security.partials.icon', ['name' => 'sound'])</span>
             <span data-sound-icon="off" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'mute'])</span>
         </button>
@@ -90,7 +93,7 @@
             <span data-theme-icon="sun" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'sun'])</span>
         </button>
         {{-- disembunyikan JS kalau browser tidak mendukung layar penuh (mis. Safari iPhone) --}}
-        <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" id="btnFullscreen" aria-label="Layar penuh" title="Layar penuh" aria-pressed="false" hidden>
+        <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon sg-appbar__hidden" id="btnFullscreen" aria-label="Layar penuh" title="Layar penuh" aria-pressed="false" hidden>
             <span data-fs-icon="expand">@include('menu.exim-export.security.partials.icon', ['name' => 'expand'])</span>
             <span data-fs-icon="shrink" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'shrink'])</span>
         </button>
@@ -101,6 +104,16 @@
         {{-- Daftar container dari shipment plan --}}
         <div class="sg-split__list" id="sgList">
             <div class="sg-main">
+                {{-- setelah Batalkan truk / container (partials/cancel): pesan dari server disimpan sementara di sessionStorage --}}
+                @if (request('cancelled'))
+                    <div class="sg-alert sg-alert--ok" id="cancelledAlert" role="status">
+                        @include('menu.exim-export.security.partials.icon', ['name' => 'check'])
+                        <div><strong>Truk / container dibatalkan</strong><span data-cancel-msg>Carton sudah dikeluarkan dan stuffing dikembalikan seperti semula.</span></div>
+                    </div>
+                    <script>
+                        try { const m = sessionStorage.getItem('sg-cancel-msg'); if (m) { document.querySelector('[data-cancel-msg]').textContent = m; sessionStorage.removeItem('sg-cancel-msg'); } } catch (e) {}
+                    </script>
+                @endif
                 <div class="sg-alert sg-alert--danger" id="offlineAlert" role="status" hidden>
                     @include('menu.exim-export.security.partials.icon', ['name' => 'wifi-off'])
                     <div><strong>Offline</strong>Data belum bisa dikirim. Tunggu sinyal kembali.</div>
@@ -243,7 +256,12 @@
     </div>
 </div>
 
-@if ($hasSel && $ready)
+{{-- truk / container batal: tombol di kartu daftar, satu dialog untuk halaman (partials/cancel) --}}
+@if ($ready && ($cancelReady ?? false))
+    @include('menu.exim-export.security.partials.cancel')
+@endif
+
+@if ($ready && ($hasSel || ($cancelReady ?? false)))
     {{-- Scanner ID card karyawan (kamera live, tanpa upload foto). Kamera live butuh HTTPS / izin kamera Chrome;
          tanpa kamera: cari nama / NRK --}}
     <div class="sg-scan" id="scanner" role="dialog" aria-modal="true" aria-labelledby="scanTitle" hidden
@@ -1379,7 +1397,8 @@
             const act = e.target.closest('[data-door-activate]');
             const cancel = e.target.closest('[data-door-cancel]');
             const receive = e.target.closest('[data-door-receive]');
-            const btn = act || cancel || receive;
+            const undo = e.target.closest('[data-door-move-cancel]');
+            const btn = act || cancel || receive || undo;
             if (!btn || btn.disabled) return;
             const fd = new FormData();
             let url, question, title;
@@ -1389,6 +1408,10 @@
                 fd.append('pintu', act.dataset.pintu);
                 title = 'Aktifkan pintu?';
                 question = `${ident} masuk ke MIF ${act.dataset.mif} pintu ${act.dataset.pintu} mulai sekarang.`;
+            } else if (undo) {
+                url = doorCard.dataset.moveCancelUrl;
+                title = `Batalkan pindah ke MIF ${undo.dataset.mif}?`;
+                question = `${ident} tidak jadi pindah dan kembali tercatat di MIF ${undo.dataset.origin}. Catatan & foto dokumentasi pindah dihapus.`;
             } else if (receive) {
                 url = doorCard.dataset.receiveUrl;
                 title = `Terima kedatangan di MIF ${receive.dataset.mif}?`;
@@ -3305,6 +3328,9 @@
             });
             const badge = document.querySelector('.sg-appbar__badge'), nextBadge = doc.querySelector('.sg-appbar__badge');
             if (badge && nextBadge) badge.textContent = nextBadge.textContent;
+            // status pindah MIF di header (partials/transit): muncul / hilang tanpa reload
+            const transit = document.getElementById('sgTransit'), nextTransit = doc.getElementById('sgTransit');
+            if (transit && nextTransit && transit.innerHTML !== nextTransit.innerHTML) transit.innerHTML = nextTransit.innerHTML;
         } catch (e) {
         } finally {
             listBusy = false;
@@ -3327,6 +3353,8 @@
     }
 
     RT.on(function (ev, d) {
+        // pindah MIF / terima / batalkan pindah: badge di header (& daftar) langsung diperbarui
+        if (ev === 'transit') { later('list', refreshList); return; }
         const mine = SEL && (!d.exportpk || d.exportpk === SEL.exportpk);
         if (ev === 'pack') {
             if (mine && window.sgCartonsReload) later('ck', window.sgCartonsReload);
@@ -3342,6 +3370,11 @@
         if (on && wasOn) later('list', refreshList);
         wasOn = wasOn || on;
     });
+    // cadangan saat websocket putus / belum tersambung (WiFi lemah): daftar & status pindah MIF di header
+    // tetap diperbarui tiap 15 detik selama halaman terlihat
+    setInterval(function () {
+        if (document.visibilityState === 'visible' && !RT.connected) later('list', refreshList);
+    }, 15000);
 })();
 </script>
 </body>
