@@ -349,6 +349,7 @@ class GateController extends Controller
             ->sortBy(fn($c) => $c->sort_key)
             ->values();
         $this->attachStuffProgress($containers);
+        $this->attachCancelInfo($containers);
 
         $selected = null;
         if ($request->filled('cont')) {
@@ -1678,7 +1679,7 @@ class GateController extends Controller
             $cols[] = 'cont.' . self::ARRIVE_MIF_COLUMN;
         }
         if ($withCancelled && \App\Services\ContCancel::ready()) {
-            foreach (['gate_cancel_at', 'gate_cancel_reason'] as $col) {
+            foreach (\App\Services\ContCancel::COLUMNS as $col) {
                 $cols[] = 'cont.' . $col;
             }
         }
@@ -1778,6 +1779,35 @@ class GateController extends Controller
             : ($eta ? $eta->format('Ymd') : '99999999')) . '|' . str_pad($c->contpk, 10, '0', STR_PAD_LEFT);
 
         return $c;
+    }
+
+    // detail pembatalan (form Batalkan, cancelTruck) untuk kartu container batal -> $c->cancel
+    // {at, reason, guards [{karid, nama, depnm}], user (login EXIM pencatat), created}; NRK petugas dibaca sekali untuk semua kartu
+    protected function attachCancelInfo($containers): void
+    {
+        $list = collect($containers)->filter(fn($c) => ($c->status ?? null) === 'cancelled');
+        if ($list->isEmpty()) {
+            return;
+        }
+        $nrkOf = fn($c) => array_values(array_filter(array_map('trim', explode(',', (string) ($c->gate_cancel_guard ?? '')))));
+        try {
+            $emps = $this->employees($list->flatMap($nrkOf)->unique()->values()->all());
+        } catch (\Throwable $e) {
+            $emps = [];   // HRD tidak bisa diakses: NRK saja
+        }
+        foreach ($list as $c) {
+            $c->cancel = (object) [
+                'at'      => $c->cancelled_at,
+                'reason'  => $c->gate_cancel_reason ?? null,
+                'guards'  => array_map(fn($nrk) => [
+                    'karid' => $nrk,
+                    'nama'  => $emps[$nrk]->nama ?? 'NRK ' . $nrk,
+                    'depnm' => $emps[$nrk]->depnm ?? null,
+                ], $nrkOf($c)),
+                'user'    => $this->exportPic($c->gate_cancel_userpk ?? null)->login ?? null,
+                'created' => !empty($c->gate_cancel_created ?? null) ? Carbon::parse($c->gate_cancel_created) : null,
+            ];
+        }
     }
 
     // user EXIM per userpk (login & email), disimpan selama request supaya daftar container tidak query berulang

@@ -97,7 +97,18 @@
             </dd>
         @endif
         @if ($isCancelled)
-            <dt>Dibatalkan</dt><dd class="sg-card__cancelled">{{ $c->cancelled_at->isoFormat('HH:mm, D MMM YYYY') }}{{ !empty($c->gate_cancel_reason) ? ' · ' . $c->gate_cancel_reason : '' }}</dd>
+            {{-- isian form Batalkan (partials/cancel): jam keluar, petugas security, alasan; + pencatat (GateController::attachCancelInfo) --}}
+            @php $cx = $c->cancel ?? null; @endphp
+            <dt>Jam keluar</dt><dd class="sg-card__cancelled">{{ $c->cancelled_at->isoFormat('HH:mm, D MMM YYYY') }}</dd>
+            <dt>Alasan</dt><dd class="sg-card__cancelled">{{ $c->gate_cancel_reason ?: '-' }}</dd>
+            @if ($cx && $cx->guards)
+                <dt>Petugas</dt>
+                <dd>{{ collect($cx->guards)->map(fn($g) => $g['nama'] . (!empty($g['depnm']) ? ' (' . $g['depnm'] . ')' : ''))->implode(', ') }}</dd>
+            @endif
+            @if ($cx && ($cx->user || $cx->created))
+                <dt>Dicatat</dt>
+                <dd class="sg-muted">{{ $cx->user ?: '-' }}{{ $cx->created ? ' · ' . $cx->created->isoFormat('HH:mm, D MMM YYYY') : '' }}</dd>
+            @endif
         @endif
         @if ($gateText)
             <dt>Gate in</dt><dd class="sg-card__gate">@include('menu.exim-export.security.partials.icon', ['name' => 'check']){{ $gateText }}</dd>
