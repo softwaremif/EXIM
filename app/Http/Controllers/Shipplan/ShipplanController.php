@@ -4180,16 +4180,89 @@ class ShipplanController extends Controller
      * supaya SP yang dibuat sebelum MD mengisi buyer ikut terupdate. Buyer kosong / "-" diabaikan; kalau MD
      * belum punya buyer sama sekali, buyer lama dipertahankan. Kolom varchar(50): buyer yang tidak muat dilewati.
      */
+    // kolom andon po yang diisi dari SIG pada refreshExportBuyer terakhir: [kolom => jumlah baris] (pesan Sinkron buyer)
+    private $fromSig = [];
+
+    /**
+     * Data PO andon yang masih kosong diisi dari SIG (tidak pernah menimpa yang sudah diisi MD):
+     *   buyer    <- sig.byr.byrid  (po.ordpk -> ord.byrpk)
+     *   season   <- sig.ord.season
+     *   style    <- sig.bdown.style (po.bdownpk, per baris PO), cadangan sig.ord.artno
+     *   customer <- sig.bdown.country (po.bdownpk)
+     * $rows: baris po andon {popk, ordpk, bdownpk, buyer, season, style, customer}; diperbarui di tempat.
+     */
+    private function fillPoFromSig($rows): void
+    {
+        $blank = fn($v) => in_array(trim((string) $v), ['', '-'], true);
+        $cols = ['buyer', 'season', 'style', 'customer'];
+        $todo = collect($rows)->filter(fn($p) => collect($cols)->contains(fn($c) => $blank($p->{$c})));
+        if ($todo->isEmpty()) {
+            return;
+        }
+        try {
+            $sig = DB::connection('mysql_sig');
+            $ords = $sig->table('ord')->leftJoin('byr', 'byr.byrpk', '=', 'ord.byrpk')
+                ->whereIn('ord.ordpk', $todo->pluck('ordpk')->filter()->unique()->values()->all())
+                ->get(['ord.ordpk', 'ord.season', 'ord.artno', 'byr.byrid'])->keyBy('ordpk');
+            $bdowns = $sig->table('bdown')->whereIn('bdownpk', $todo->pluck('bdownpk')->filter()->unique()->values()->all())
+                ->get(['bdownpk', 'style', 'country'])->keyBy('bdownpk');
+            $andon = DB::connection('mysql_andon');
+            // panjang kolom andon po (season hanya varchar(10)): nilai SIG dipotong sesuai kolom, sama dengan data MD
+            static $maxLen = null;
+            if ($maxLen === null) {
+                $maxLen = collect($andon->select("SHOW COLUMNS FROM po WHERE Field IN ('buyer','season','style','customer')"))
+                    ->mapWithKeys(fn($c) => [$c->Field => preg_match('/\((\d+)\)/', $c->Type, $m) ? (int) $m[1] : 255])->all();
+            }
+            foreach ($todo as $p) {
+                $o = $ords[$p->ordpk] ?? null;
+                $b = $bdowns[$p->bdownpk] ?? null;
+                $src = [
+                    'buyer'    => $o->byrid ?? null,
+                    'season'   => $o->season ?? null,
+                    'style'    => trim((string) ($b->style ?? '')) !== '' ? $b->style : ($o->artno ?? null),
+                    'customer' => $b->country ?? null,
+                ];
+                $set = [];
+                foreach ($cols as $c) {
+                    $v = rtrim(mb_substr(trim((string) ($src[$c] ?? '')), 0, $maxLen[$c] ?? 255));
+                    if ($blank($p->{$c}) && !$blank($v)) {
+                        $set[$c] = $v;
+                    }
+                }
+                if (!$set) {
+                    continue;
+                }
+                // hanya kolom yang masih kosong di andon (dicek ulang di query, aman dari isian MD bersamaan)
+                foreach ($set as $c => $v) {
+                    $n = $andon->table('po')->where('popk', $p->popk)
+                        ->where(fn($q) => $q->whereNull($c)->orWhereIn($c, ['', '-']))->update([$c => $v]);
+                    if ($n) {
+                        $this->fromSig[$c] = ($this->fromSig[$c] ?? 0) + $n;
+                        $p->{$c} = $v;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            report($e);   // SIG / andon tidak bisa diakses: pakai data yang ada
+        }
+    }
+
+    /**
+     * Buyer shipment = buyer PO di data MD (andon po.buyer) semua PO SP ini. Data PO yang masih kosong di MD (buyer,
+     * season, style, customer) diambil dari SIG dan diisi ke andon po (fillPoFromSig). SIG tidak bisa diakses -> lewati.
+     */
     private function refreshExportBuyer($exportpk): string
     {
         $andon = DB::connection('mysql_andon');
+        $this->fromSig = [];
         $buyers = [];
         foreach (DB::table('poexport')->where('exportpk', $exportpk)->orderBy('poexportpk')->get(['POno', 'OP', 'poref']) as $r) {
             $poref = trim((string) $r->poref);
             $found = $andon->table('po')->where('POno', $r->POno)->where('OP', $r->OP)
                 ->where(fn($q) => $poref === '' ? $q->whereNull('poref')->orWhere('poref', '') : $q->where('poref', $poref))
-                ->pluck(self::PO_BUYER_COL);
-            foreach ($found as $b) {
+                ->get(['popk', 'ordpk', 'bdownpk', self::PO_BUYER_COL . ' as buyer', 'season', 'style', 'customer']);
+            $this->fillPoFromSig($found);
+            foreach ($found->pluck('buyer') as $b) {
                 $b = trim((string) $b);
                 if ($b !== '' && $b !== '-' && !in_array($b, $buyers, true)
                     && strlen(implode(',', array_merge($buyers, [$b]))) <= 50) {
@@ -4223,13 +4296,17 @@ class ShipplanController extends Controller
         $old = trim((string) $export->buyer);
         $buyer = $this->refreshExportBuyer($export->exportpk);
         $label = implode(', ', $this->buyerList($buyer));
+        $fromSig = $this->fromSig
+            ? ' Data PO yang kosong di MD diisi dari SIG: ' . collect($this->fromSig)->map(fn($n, $c) => "{$c} {$n} baris")->implode(', ') . '.'
+            : '';
         if ($buyer === '') {
-            $message = 'Buyer PO di data MD belum diisi. Minta MD mengisi buyer, lalu sinkron ulang.';
+            $message = 'Buyer PO belum diisi, baik di data MD maupun di SIG. Minta MD mengisi buyer, lalu sinkron ulang.';
         } elseif ($buyer === $old) {
             $message = 'Buyer sudah sesuai data MD: ' . $label . '.';
         } else {
             $message = 'Buyer diperbarui dari data MD: ' . $label . '.';
         }
+        $message .= $fromSig;
 
         return response()->json(['success' => $buyer !== '', 'buyer' => $label, 'changed' => $buyer !== $old, 'message' => $message]);
     }

@@ -834,4 +834,41 @@
         if (modal) modal.addEventListener('hidden.bs.modal', () => render(null));
         return { render };
     })();
+
+    // ---------- tombol "Sinkron buyer dari MD" (po.buyer semua PO di SP, ShipplanController::syncBuyer) ----------
+    // Di sini (bukan di index) supaya jalan di daftar SP maupun halaman detail SP (detail_ship) yang memakai modal ini.
+    (function() {
+        if (window.mcSyncBuyerReady) return;
+        window.mcSyncBuyerReady = true;
+        const notify = (msg, type) => typeof window.showToast === 'function' ? window.showToast(msg, type)
+            : (typeof window.appAlert === 'function' ? window.appAlert(msg, { type }) : alert(msg));
+        document.addEventListener('click', async function(e) {
+            const btn = e.target.closest('#btnSyncBuyer');
+            if (!btn || btn.disabled) return;
+            const input = document.getElementById('exportpk');
+            const exportpk = input ? input.value : '';
+            if (!exportpk) return notify('Shipment plan belum dipilih. Tutup lalu buka lagi modal ini.', 'error');
+            btn.disabled = true;
+            btn.classList.add('is-busy');
+            try {
+                const url = @json(route('export.sync-buyer', ['exportpk' => '__ID__'])).replace('__ID__', exportpk);
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content, 'Accept': 'application/json' }
+                });
+                const json = await res.json().catch(() => ({}));
+                if (json.buyer) {
+                    const el = document.getElementById('buyerp');
+                    if (el) el.textContent = 'BUYER : ' + json.buyer;
+                }
+                notify(json.message || ('Gagal sinkron buyer (HTTP ' + res.status + ').'), json.success ? 'success' : 'error');
+                if (json.changed && typeof window.reloadSpGrid === 'function') window.reloadSpGrid();
+            } catch (err) {
+                notify('Gagal sinkron buyer. Periksa koneksi lalu coba lagi.', 'error');
+            } finally {
+                btn.disabled = false;
+                btn.classList.remove('is-busy');
+            }
+        });
+    })();
 </script>

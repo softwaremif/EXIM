@@ -7988,38 +7988,7 @@
             };
         })();
 
-        // ---------- modal Edit Shipment Plan: sinkron buyer dari data MD (po.buyer semua PO di SP) ----------
-        (function() {
-            const notify = (msg, type) => typeof showToast === 'function' ? showToast(msg, type) : appAlert(msg, { type });
-            // delegasi: modal bisa dirender setelah script ini
-            document.addEventListener('click', async function(e) {
-                const btn = e.target.closest('#btnSyncBuyer');
-                if (!btn || btn.disabled) return;
-                const exportpk = document.getElementById('exportpk').value;
-                if (!exportpk) return;
-                btn.disabled = true;
-                btn.classList.add('is-busy');
-                try {
-                    const url = '{{ route('export.sync-buyer', ['exportpk' => '__ID__']) }}'.replace('__ID__', exportpk);
-                    const res = await fetch(url, {
-                        method: 'POST',
-                        headers: {
-                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
-                            'Accept': 'application/json'
-                        }
-                    });
-                    const json = await res.json().catch(() => ({}));
-                    if (json.buyer) $('#buyerp').text('BUYER : ' + json.buyer);
-                    notify(json.message || 'Gagal sinkron buyer.', json.success ? 'success' : 'error');
-                    if (json.changed && typeof window.reloadSpGrid === 'function') window.reloadSpGrid();
-                } catch (e) {
-                    notify('Gagal sinkron buyer.', 'error');
-                } finally {
-                    btn.disabled = false;
-                    btn.classList.remove('is-busy');
-                }
-            });
-        })();
+        // sinkron buyer dari data MD: skripnya di modal/modalContainer (dipakai index & detail_ship)
     </script>
     @include('menu.exim-export.shipplan.modal.modalPackingListPdfJs')
 @endsection
