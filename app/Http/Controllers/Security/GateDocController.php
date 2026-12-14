@@ -44,8 +44,8 @@ class GateDocController extends GateController
 
         return view('menu.exim-export.security.docs.' . $doc, [
             's'         => $c,
-            'title'     => self::DOCS[$doc],
-            'checklist' => self::CHECKLIST,
+            'title'     => $doc === 'checklist' && $c->truck_checklist ? 'Checklist Pemeriksaan Truk' : self::DOCS[$doc],
+            'checklist' => $c->checklist,
             'sealSteps' => self::SEAL_STEPS,
             'sealRoles' => self::SEAL_PEOPLE,
             'signers'   => self::SIGNERS,

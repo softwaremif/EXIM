@@ -80,7 +80,7 @@ class GateFeedController extends GateController
 
         // temuan pemeriksaan: kode => [pertanyaan, jawaban aman, bagian, kelompok]
         $items = [];
-        foreach (self::CHECKLIST as $key => $section) {
+        foreach (($s->checklist ?? self::CHECKLIST) as $key => $section) {
             foreach ($section['groups'] as $group) {
                 foreach ($group['items'] as $code => [$question, $expect]) {
                     $items[$code] = [$question, $expect, $key . '. ' . $section['title'], $group['title']];
@@ -111,6 +111,7 @@ class GateFeedController extends GateController
                 'transporter'  => ($s->gate_transporter ?? null) ?: ($s->fwdnm ?? null),
                 'ekspedisi'    => $s->ekspedisinm ?? null,
                 'unit'         => $s->gate_unit ?? null,
+                'truck_type'   => $s->gate_truck_type ?? null,
                 // data driver disamarkan (API tanpa login); foto identitas (SIM / KTP) tidak dikirim
                 'driver'       => self::maskName($s->gate_driver ?? null),
                 'driver_hp'    => self::maskDigits($s->gate_driver_hp ?? null, 4, 2),

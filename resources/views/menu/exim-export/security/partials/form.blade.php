@@ -3,7 +3,9 @@
     $media = fn($f) => $f ? asset('public/upload/gate/' . $s->contpk . '/' . $f) : null;
     $simExp = $s->gate_sim_exp ? substr($s->gate_sim_exp, 0, 10) : '';
     $result = $s->gate_result === null ? null : (string) (int) $s->gate_result;
-    $totalItems = collect($checklist)->flatMap(fn($sec) => collect($sec['groups'])->flatMap(fn($g) => array_keys($g['items'])))->count();
+    // truk LCL baru: checklist truk; container & LCL lama: checklist container
+    $checklist = $s->checklist ?? $checklist;
+    $totalItems = collect($checklist)->flatMap(fn($sec) => collect($sec['groups'])->reject(fn($g) => !empty($g['optional']))->flatMap(fn($g) => array_keys($g['items'])))->count();
     // mode edit: container sudah tiba / keluar; setelah keluar hasil dikunci & data seal ikut diperbaiki
     $editing = $editing ?? false;
     $departed = $editing && $s->departed_at;
@@ -256,6 +258,27 @@
                     <span class="sg-hint" hidden></span>
                 @endif
             </div>
+            {{-- jenis truk (kolom gate_truck_type, tidak wajib; tampil kalau kolomnya sudah ada) --}}
+            @if ($truckTypeReady ?? false)
+                <div class="sg-field" data-field="gate_truck_type">
+                    <label class="sg-label" for="gate_truck_type">Jenis truk</label>
+                    @php
+                        $truckType = $s->gate_truck_type ?? '';
+                        $truckOther = $truckType !== '' && !in_array($truckType, $truckTypes ?? [], true);
+                    @endphp
+                    {{-- dropdown + isian "Lainnya"; nilai yang dikirim disusun JS (truckTypeValue) --}}
+                    <select class="sg-input" id="gate_truck_type" name="gate_truck_type_pick">
+                        <option value="">Pilih jenis truk</option>
+                        @foreach ($truckTypes ?? [] as $v)
+                            <option value="{{ $v }}" {{ $truckType === $v ? 'selected' : '' }}>{{ $v }}</option>
+                        @endforeach
+                        <option value="{{ $truckTypeOther }}" {{ $truckOther ? 'selected' : '' }}>{{ $truckTypeOther }}</option>
+                    </select>
+                    <input class="sg-input" id="gate_truck_type_other" name="gate_truck_type_other" value="{{ $truckOther ? $truckType : '' }}"
+                        maxlength="50" autocomplete="off" placeholder="Tulis jenis truk" aria-label="Jenis truk lainnya" style="margin-top:var(--space-2)" {{ $truckOther ? '' : 'hidden' }}>
+                    <span class="sg-hint" hidden></span>
+                </div>
+            @endif
             {{-- perusahaan angkutan = forwarder (diisi otomatis saat simpan) --}}
             <div class="sg-field" data-field="gate_unit">
                 <label class="sg-label" for="gate_unit">Unit pemuat</label>

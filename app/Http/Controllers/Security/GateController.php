@@ -116,6 +116,12 @@ class GateController extends Controller
     // walau kolom belum dibuat: ALTER TABLE cont ADD COLUMN gate_check_note TEXT NULL AFTER gate_result_note;
     const CHECK_NOTE_COLUMN = 'gate_check_note';
     const CHECK_NOTE_MAX = 1000;
+    // jenis truk (tab Truk & driver), opsional; selama kolom belum ada isian tidak ditampilkan:
+    // ALTER TABLE cont ADD COLUMN gate_truck_type VARCHAR(50) NULL AFTER gate_unit;
+    const TRUCK_TYPE_COLUMN = 'gate_truck_type';
+    // pilihan sesuai form kertas "Checklist Pemeriksaan Truk"
+    const TRUCK_TYPES = ['Tronton', 'Engkel', 'Built up', 'Box diesel'];
+    const TRUCK_TYPE_OTHER = 'Lainnya';   // pilihan dropdown -> isian ketik
     // petugas security saat gate out (scan ID card / cari, HRD, maks MAX_GUARDS), wajib saat Catat keluar.
     // Kolom cont.gateout_guard varchar(100), isi daftar NRK seperti gatein_guard. Selama kolom belum ada, tidak ditampilkan.
     const OUT_GUARDS_COLUMN = 'gateout_guard';
@@ -279,6 +285,42 @@ class GateController extends Controller
         ]],
     ];
 
+    /**
+     * Checklist pemeriksaan truk LCL sesuai form kertas "Checklist Pemeriksaan Truk".
+     * Kode diawali "t" agar tidak bentrok dengan CHECKLIST container. Kelompok 'optional' => true
+     * (khusus hanging) tidak wajib dijawab. Kunjungan LCL lama yang sudah memakai kode CHECKLIST tetap pakai form lama.
+     */
+    const TRUCK_CHECKLIST = [
+        'A' => ['title' => 'Kondisi bagian dalam truk', 'groups' => [
+            ['title' => null, 'items' => [
+                'ta1' => ['Bersih dan rapi?', 'Y'],
+                'ta2' => ['Kering, tidak lembap?', 'Y'],
+                'ta3' => ['Bebas karat, korosi, dan noda?', 'Y'],
+                'ta4' => ['Tidak berjamur?', 'Y'],
+                'ta5' => ['Dinding dan lantai tidak terkena minyak?', 'Y'],
+                'ta6' => ['Dinding dan lantai tidak penyok dan tidak berlubang?', 'Y'],
+                'ta7' => ['Tidak berbau?', 'Y'],
+                'ta8' => ['Langit-langit tidak bocor?', 'Y'],
+            ]],
+            ['title' => 'Hanging (opsional)', 'optional' => true, 'items' => [
+                'th1' => ['Tiang besi untuk menggantung baju kuat?', 'Y'],
+                'th2' => ['Kualitas tali bagus dan kuat?', 'Y'],
+                'th3' => ['Tali digunakan dengan cukup?', 'Y'],
+                'th4' => ['Plastik pembungkus bersih dan dipasang dengan baik?', 'Y'],
+                'th5' => ['Ukuran bagian dalam sudah diperiksa?', 'Y'],
+            ]],
+        ]],
+        'B' => ['title' => 'Kondisi bagian luar truk', 'groups' => [
+            ['title' => null, 'items' => [
+                'tb1' => ['Lampu depan berfungsi dengan baik?', 'Y'],
+                'tb2' => ['Lampu indikator (riting) berfungsi dengan baik?', 'Y'],
+                'tb3' => ['Lampu rem berfungsi dengan baik?', 'Y'],
+                'tb4' => ['Kondisi ban bagus?', 'Y'],
+                'tb5' => ['Bagian bawah truk sudah diperiksa?', 'Y'],
+            ]],
+        ]],
+    ];
+
     public function __construct()
     {
         $this->middleware(function ($request, $next) {
@@ -424,6 +466,9 @@ class GateController extends Controller
             'maxGuards'  => self::MAX_GUARDS,
             'inGuardsReady' => $this->inGuardsReady(),
             'checkNoteReady' => $this->checkNoteReady(),
+            'truckTypeReady' => $this->truckTypeReady(),
+            'truckTypes'  => self::TRUCK_TYPES,
+            'truckTypeOther' => self::TRUCK_TYPE_OTHER,
             'cancelReady' => \App\Services\ContCancel::ready(),
             'transits'    => $this->transitList(),   // status "menuju MIF x" di header (partials/transit)
             'outGuardsReady' => $this->outGuardsReady(),
@@ -1469,6 +1514,12 @@ class GateController extends Controller
             && self::cached('gate:history-table', fn() => Schema::hasTable(self::HISTORY_TABLE)));
     }
 
+    // jenis truk (kolom gate_truck_type, lihat TRUCK_TYPE_COLUMN)
+    protected function truckTypeReady(): bool
+    {
+        return in_array(self::TRUCK_TYPE_COLUMN, $this->contColumns(), true);
+    }
+
     // catatan pemeriksaan (kolom gate_check_note, lihat CHECK_NOTE_COLUMN)
     protected function checkNoteReady(): bool
     {
@@ -1669,7 +1720,7 @@ class GateController extends Controller
         ];
         // kolom gate yang sudah ada tetap diambil walau belum lengkap ($ready false),
         // supaya status keluar / ditolak di daftar tetap benar
-        foreach (array_intersect(array_merge(self::GATE_COLUMNS, self::EDIT_COLUMNS, [self::SIGN_COLUMN, self::OUT_MEDIA_COLUMN, self::IN_GUARDS_COLUMN, self::OUT_GUARDS_COLUMN, self::ARRIVE_COLUMN, self::ARRIVE_GUARD_COLUMN, self::CHECK_NOTE_COLUMN], self::STUFF_COLUMNS), $this->contColumns()) as $col) {
+        foreach (array_intersect(array_merge(self::GATE_COLUMNS, self::EDIT_COLUMNS, [self::SIGN_COLUMN, self::OUT_MEDIA_COLUMN, self::IN_GUARDS_COLUMN, self::OUT_GUARDS_COLUMN, self::ARRIVE_COLUMN, self::ARRIVE_GUARD_COLUMN, self::CHECK_NOTE_COLUMN, self::TRUCK_TYPE_COLUMN], self::STUFF_COLUMNS), $this->contColumns()) as $col) {
             $cols[] = 'cont.' . $col;
         }
         if ($this->tripReady()) {
@@ -1724,6 +1775,8 @@ class GateController extends Controller
         $c->is_draft = $ready && !empty($c->gate_draft_at);
         $c->answers = $ready ? (json_decode($c->gate_checklist ?? '[]', true) ?: []) : [];
         $c->issues = $this->checklistIssues($c->answers);
+        $c->checklist = $this->checklistFor($c);   // form container / truk LCL
+        $c->truck_checklist = $c->checklist === self::TRUCK_CHECKLIST;
         $c->seal_steps = $ready ? (json_decode($c->gate_seal_check ?? '[]', true) ?: []) : [];
         $c->edited_at = !empty($c->gate_edit_at) ? Carbon::parse($c->gate_edit_at) : null;
         $c->signs = json_decode($c->gate_signs ?? '[]', true) ?: [];
@@ -1838,28 +1891,65 @@ class GateController extends Controller
         return isset($c->gate_result) && (int) $c->gate_result === 0;
     }
 
-    // kode => [pertanyaan, jawaban aman, judul bagian, judul kelompok]
-    protected function checklistItems(): array
+    /**
+     * Form checklist untuk satu kunjungan: truk LCL baru pakai TRUCK_CHECKLIST; container, dan LCL yang sudah
+     * keluar atau sudah punya jawaban form lama, tetap pakai CHECKLIST.
+     */
+    protected static function checklistFor($c): array
     {
-        static $items = null;
-        if ($items === null) {
+        return self::usesTruckChecklist($c) ? self::TRUCK_CHECKLIST : self::CHECKLIST;
+    }
+
+    protected static function usesTruckChecklist($c): bool
+    {
+        if (strtolower(trim((string) ($c->type ?? ''))) !== 'lcl') {
+            return false;
+        }
+        $answers = isset($c->answers) && is_array($c->answers)
+            ? $c->answers : (json_decode($c->gate_checklist ?? '[]', true) ?: []);
+        if ($answers) {
+            return (bool) array_intersect_key($answers, self::checklistItems(self::TRUCK_CHECKLIST));
+        }
+        return empty($c->gate_out_at);   // LCL yang sudah keluar tanpa jawaban: form lama
+    }
+
+    // kode => [pertanyaan, jawaban aman, judul bagian, judul kelompok, opsional]
+    protected static function checklistItems(?array $checklist = null): array
+    {
+        static $cache = [];
+        $checklist = $checklist ?? self::CHECKLIST;
+        $key = $checklist === self::TRUCK_CHECKLIST ? 'truck' : ($checklist === self::CHECKLIST ? 'cont' : md5(serialize($checklist)));
+        if (!isset($cache[$key])) {
             $items = [];
-            foreach (self::CHECKLIST as $section) {
+            foreach ($checklist as $section) {
                 foreach ($section['groups'] as $group) {
                     foreach ($group['items'] as $code => [$question, $expect]) {
-                        $items[$code] = [$question, $expect, $section['title'], $group['title']];
+                        $items[$code] = [$question, $expect, $section['title'], $group['title'], !empty($group['optional'])];
                     }
                 }
             }
+            $cache[$key] = $items;
         }
-        return $items;
+        return $cache[$key];
+    }
+
+    // semua item dari kedua form (kode tidak bentrok); dipakai untuk membaca / menyaring jawaban
+    protected function allChecklistItems(): array
+    {
+        return $this->checklistItems(self::CHECKLIST) + $this->checklistItems(self::TRUCK_CHECKLIST);
+    }
+
+    // item wajib dijawab dari satu form
+    protected static function requiredChecklistItems(array $checklist): array
+    {
+        return array_filter(self::checklistItems($checklist), fn($item) => !$item[4]);
     }
 
     // kode item yang jawabannya bukan jawaban aman
     protected function checklistIssues(array $answers): array
     {
         $issues = [];
-        foreach ($this->checklistItems() as $code => $item) {
+        foreach ($this->allChecklistItems() as $code => $item) {
             if (isset($answers[$code]['v']) && $answers[$code]['v'] !== $item[1]) {
                 $issues[] = $code;
             }
@@ -1872,7 +1962,7 @@ class GateController extends Controller
     {
         $raw = json_decode((string) $json, true);
         $answers = [];
-        foreach ($this->checklistItems() as $code => $item) {
+        foreach ($this->allChecklistItems() as $code => $item) {
             $v = $raw[$code]['v'] ?? null;
             if ($v !== 'Y' && $v !== 'T') {
                 continue;
@@ -1891,7 +1981,7 @@ class GateController extends Controller
     {
         $errors = [];
         $answers = json_decode($data['gate_checklist'] ?? '[]', true) ?: [];
-        $missing = count(array_diff_key($this->checklistItems(), $answers));
+        $missing = count(array_diff_key($this->requiredChecklistItems($this->checklistFor($cont)), $answers));
         if ($missing) {
             $errors[] = "Jawab semua pertanyaan pemeriksaan ({$missing} belum dijawab).";
         }
@@ -2489,7 +2579,9 @@ class GateController extends Controller
 
         // kelengkapan data per tahap: [label isian => nilai 0..1]
         $has = fn($v) => is_array($v) ? (count($v) ? 1 : 0) : (trim((string) $v) !== '' ? 1 : 0);
-        $checkTotal = collect(self::CHECKLIST)->sum(fn($sec) => collect($sec['groups'])->sum(fn($g) => count($g['items'])));
+        $required = self::requiredChecklistItems($c->checklist ?? self::checklistFor($c));   // hanging (opsional) tidak dihitung
+        $checkTotal = count($required);
+        $checkDone = count(array_intersect_key($c->answers ?? [], $required));
         $photos = $c->cont_photos ?? [];
         $out = $c->out_media ?? [];
         $signs = $c->signs ?? [];
@@ -2501,7 +2593,7 @@ class GateController extends Controller
                     'Masa berlaku SIM' => $has($c->gate_sim_exp ?? ''), 'Foto identitas' => $has($c->gate_foto_id ?? '')],
                 collect(self::CONT_PHOTO_SLOTS)->mapWithKeys(fn($v, $slot) => ['Foto ' . Str::lower($v[0]) => !empty($photos[$slot]) ? 1 : 0])->all(),
                 ['Video container' => $has($c->gate_video ?? ''),
-                    'Pemeriksaan' => $checkTotal ? min(1, count($c->answers ?? []) / $checkTotal) : 1,
+                    'Pemeriksaan' => $checkTotal ? min(1, $checkDone / $checkTotal) : 1,
                     'Hasil' => ($c->gate_result ?? null) !== null ? 1 : 0, 'Petugas security' => $has($c->in_guard_nrks ?? [])]),
             'muat' => ['Lokasi muat' => $has($c->gate_lokasi ?? ''), 'Negara tujuan' => $has($c->gate_country ?? ''),
                 'Jam buka' => $has($c->gate_open_at ?? ''),   // jam mulai muat opsional, tidak dihitung
@@ -3208,6 +3300,19 @@ class GateController extends Controller
             'gate_result'      => isset($v['gate_result']) && $v['gate_result'] !== '' ? (int) $v['gate_result'] : null,
             'gate_result_note' => $text('gate_result_note'),
         ];
+        // jenis truk: tidak wajib; pilihan TRUCK_TYPES atau "Lainnya" lalu diketik (dikirim JS sebagai teksnya)
+        if ($this->truckTypeReady() && $request->has(self::TRUCK_TYPE_COLUMN)) {
+            $type = trim(preg_replace('/\s+/', ' ', (string) $request->input(self::TRUCK_TYPE_COLUMN)));
+            if ($type === self::TRUCK_TYPE_OTHER) {
+                throw ValidationException::withMessages([self::TRUCK_TYPE_COLUMN => ['Tulis jenis truk lainnya.']]);
+            }
+            if (mb_strlen($type) > 50) {
+                throw ValidationException::withMessages([self::TRUCK_TYPE_COLUMN => ['Jenis truk maksimal 50 karakter.']]);
+            }
+            // ketikan yang sama dengan pilihan (beda huruf besar/kecil) disimpan sesuai pilihan
+            $known = collect(self::TRUCK_TYPES)->first(fn($t) => Str::lower($t) === Str::lower($type));
+            $data[self::TRUCK_TYPE_COLUMN] = $type === '' ? null : ($known ?? $type);
+        }
         // petugas security saat gate in (wajib saat simpan pemeriksaan, kalau kolomnya sudah ada)
         // catatan pemeriksaan: tidak wajib
         if ($this->checkNoteReady() && $request->has(self::CHECK_NOTE_COLUMN)) {

@@ -1,4 +1,4 @@
-{{-- Check List Pemeriksaan Kontainer (form kertas) dari data gate in, seal & tanda tangan --}}
+{{-- Check List Pemeriksaan Kontainer / Truk LCL (form kertas) dari data gate in, seal & tanda tangan --}}
 @extends('menu.exim-export.security.docs.layout')
 @section('content')
     @php
@@ -17,24 +17,29 @@
         <span class="gap"></span><dt>Buyer</dt><span class="colon">:</span><dd>{{ $s->buyer ?: '-' }}</dd>
         <dt>Nama driver</dt><span class="colon">:</span><dd>{{ $s->gate_driver ?? '' ?: '-' }}</dd>
         <span class="gap"></span><dt>No. SIM</dt><span class="colon">:</span><dd>{{ $s->gate_sim_no ?? '' ?: '-' }}{!! !empty($s->gate_sim_exp) ? ' <span class="sub">s/d ' . e(\Carbon\Carbon::parse($s->gate_sim_exp)->isoFormat('D MMM YYYY')) . '</span>' : '' !!}</dd>
+        @if (!empty($s->gate_truck_type))
+            <dt>Jenis truk</dt><span class="colon">:</span><dd>{{ $s->gate_truck_type }}</dd>
+        @endif
     </dl>
 
     @foreach ($checklist as $key => $section)
         <h3>{{ $key }}. {{ $section['title'] }}</h3>
+        @php $no = 0; @endphp
         <table>
             <thead><tr><th class="no">No</th><th>Pemeriksaan</th><th class="c">Ya</th><th class="c">Tidak</th><th style="width:30%">Catatan</th></tr></thead>
             <tbody>
                 @foreach ($section['groups'] as $group)
                     @if ($group['title'])
-                        <tr class="group"><td class="no">{{ $loop->iteration }}</td><td colspan="4">{{ $group['title'] }}</td></tr>
+                        <tr class="group"><td class="no">{{ $s->truck_checklist ? '' : $loop->iteration }}</td><td colspan="4">{{ $group['title'] }}</td></tr>
                     @endif
                     @foreach ($group['items'] as $code => [$question, $expect])
                         @php
                             $v = $s->answers[$code]['v'] ?? null;
                             $issue = $v && $v !== $expect;
+                            $no++;
                         @endphp
                         <tr class="{{ $issue ? 'issue' : '' }}">
-                            <td class="no">{{ $group['title'] ? '' : $loop->iteration }}</td>
+                            <td class="no">{{ $s->truck_checklist ? $no : ($group['title'] ? '' : $loop->iteration) }}</td>
                             <td>{{ $question }}</td>
                             <td class="c mark">{{ $v === 'Y' ? '✓' : '' }}</td>
                             <td class="c mark">{{ $v === 'T' ? '✓' : '' }}</td>

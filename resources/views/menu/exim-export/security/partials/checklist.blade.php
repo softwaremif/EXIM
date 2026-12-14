@@ -1,6 +1,7 @@
 {{-- Satu bagian checklist (A/B/C). Pakai: @include('...partials.checklist', ['key' => 'A', 'section' => $checklist['A'], 'answers' => $s->answers]) --}}
 @php
-    $codes = collect($section['groups'])->flatMap(fn($g) => array_keys($g['items']));
+    // hitungan hanya item wajib (kelompok 'optional' seperti hanging tidak dihitung)
+    $codes = collect($section['groups'])->reject(fn($g) => !empty($g['optional']))->flatMap(fn($g) => array_keys($g['items']));
     $answered = $codes->filter(fn($code) => isset($answers[$code]['v']))->count();
 @endphp
 <section class="sg-section" data-check-section="{{ $key }}" @if ($key === 'A') id="sec-check" @endif>
@@ -9,9 +10,9 @@
         <span class="sg-count {{ $answered === $codes->count() ? 'is-done' : '' }}" data-check-count>{{ $answered }}/{{ $codes->count() }}</span>
     </div>
     @foreach ($section['groups'] as $group)
-        <div class="sg-check-group">
+        <div class="sg-check-group {{ !empty($group['optional']) ? 'is-optional' : '' }}">
             @if ($group['title'])
-                <h3 class="sg-check-group__title">{{ $loop->iteration }}. {{ $group['title'] }}</h3>
+                <h3 class="sg-check-group__title">{{ $section['groups'][0]['title'] ? $loop->iteration . '. ' : '' }}{{ $group['title'] }}</h3>
             @endif
             @foreach ($group['items'] as $code => [$question, $expect])
                 @php
@@ -19,7 +20,7 @@
                     $note = $answers[$code]['n'] ?? '';
                     $state = $v === null ? '' : ($v === $expect ? 'is-ok' : 'is-issue');
                 @endphp
-                <div class="sg-check {{ $state }}" data-check="{{ $code }}" data-expect="{{ $expect }}">
+                <div class="sg-check {{ $state }}" data-check="{{ $code }}" data-expect="{{ $expect }}" @if (!empty($group['optional'])) data-optional="1" @endif>
                     <p class="sg-check__q" id="q-{{ $code }}">{{ $question }}</p>
                     <div class="sg-seg" role="radiogroup" aria-labelledby="q-{{ $code }}">
                         <label><input type="radio" name="ck_{{ $code }}" value="Y" {{ $v === 'Y' ? 'checked' : '' }}><span>Ya</span></label>

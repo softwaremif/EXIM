@@ -2701,9 +2701,12 @@
         const v = picked ? picked.value : null;
         return { v, issue: !!v && v !== item.dataset.expect, note: item.querySelector('.sg-check__note input').value.trim() };
     }
-    function checkComplete(st) {
-        return !!st.v && (!st.issue || !!st.note);
+    // item opsional (hanging truk LCL) boleh tidak dijawab; kalau dijawab dan temuan tetap wajib catatan
+    function checkComplete(st, item) {
+        if (!st.v) return !!(item && item.dataset.optional);
+        return !st.issue || !!st.note;
     }
+    const requiredChecks = checks.filter(i => !i.dataset.optional);
     function syncChecklist() {
         let answered = 0, issues = 0;
         checks.forEach(item => {
@@ -2711,20 +2714,20 @@
             item.classList.toggle('is-ok', !!st.v && !st.issue);
             item.classList.toggle('is-issue', st.issue);
             item.querySelector('.sg-check__note').hidden = !st.issue;
-            if (checkComplete(st)) item.classList.remove('is-missing');
-            if (st.v) answered++;
+            if (checkComplete(st, item)) item.classList.remove('is-missing');
+            if (st.v && !item.dataset.optional) answered++;
             if (st.issue) issues++;
         });
         form.querySelectorAll('[data-check-section]').forEach(sec => {
-            const items = Array.from(sec.querySelectorAll('[data-check]'));
+            const items = Array.from(sec.querySelectorAll('[data-check]:not([data-optional])'));
             const done = items.filter(i => checkState(i).v).length;
             const badge = sec.querySelector('[data-check-count]');
             badge.textContent = `${done}/${items.length}`;
             badge.classList.toggle('is-done', done === items.length);
         });
-        const left = checks.length - answered;
+        const left = requiredChecks.length - answered;
         summary.textContent = left
-            ? `${left} dari ${checks.length} pertanyaan pemeriksaan belum dijawab.` + (issues ? ` ${issues} temuan sejauh ini.` : '')
+            ? `${left} dari ${requiredChecks.length} pertanyaan pemeriksaan belum dijawab.` + (issues ? ` ${issues} temuan sejauh ini.` : '')
             : (issues ? `Semua pertanyaan dijawab · ${issues} temuan. Periksa lagi sebelum memilih Lulus.` : 'Semua pertanyaan dijawab · tidak ada temuan.');
         summary.classList.toggle('is-warn', issues > 0);
     }
@@ -2742,7 +2745,7 @@
         checks.forEach(item => {
             const st = checkState(item);
             item.classList.remove('is-missing');
-            if (!st.v) missing.push(item); else if (!checkComplete(st)) noNote.push(item);
+            if (!st.v) { if (!item.dataset.optional) missing.push(item); } else if (!checkComplete(st, item)) noNote.push(item);
         });
         missing.concat(noNote).forEach(i => i.classList.add('is-missing'));
         const msgs = [];
@@ -2764,7 +2767,7 @@
         const done = {
             truck: ['gate_driver', 'gate_sim_no', 'gate_sim_exp'].every(n => val(n))
                 && form.querySelector('[data-upload="id"]').classList.contains('is-done'),
-            check: checks.every(i => checkComplete(checkState(i))),
+            check: checks.every(i => checkComplete(checkState(i), i)),
             // container lama yang sudah tiba tetap sah dengan min. 3 foto lama
             media: Array.from(form.querySelectorAll('[data-upload]:not([data-upload="id"])')).every(t => t.classList.contains('is-done')
                 || (t.dataset.upload === 'cont' && editing && thumbs.children.length >= 3)),
@@ -2835,6 +2838,18 @@
     // pindah SP centang carton (?sp=, partials/cartons) di mode edit: langsung kembali ke tab Muat
     showTab(new URLSearchParams(location.search).has('sp') && tabNames.includes('load') ? 'load' : 'container', false);
 
+    // jenis truk: pilihan dropdown, atau teks ketikan kalau memilih "Lainnya"
+    const truckPick = form.elements.gate_truck_type_pick, truckOther = form.elements.gate_truck_type_other;
+    function truckTypeValue() {
+        if (truckPick.value !== @json($truckTypeOther ?? 'Lainnya')) return truckPick.value;
+        return truckOther.value.trim() || truckPick.value;   // kosong -> server minta diisi
+    }
+    if (truckPick && truckOther) truckPick.addEventListener('change', () => {
+        const other = truckPick.value === @json($truckTypeOther ?? 'Lainnya');
+        truckOther.hidden = !other;
+        if (other) truckOther.focus();
+    });
+
     function fields() {
         const fd = new FormData();
         ['contno', 'gate_unit', 'gate_driver', 'gate_driver_hp', 'gate_sim_no', 'gate_sim_exp',
@@ -2843,6 +2858,7 @@
         });
         fd.append('checklist', checklistJson());
         if (form.elements.gate_check_note) fd.append('gate_check_note', form.elements.gate_check_note.value);
+        if (form.elements.gate_truck_type_pick) fd.append('gate_truck_type', truckTypeValue());
         form.querySelectorAll('input[name="gate_in_guards[]"]').forEach(i => fd.append(i.name, i.value));
         // petugas security gate out (mode edit setelah truk keluar); penanda supaya daftar kosong tetap dicek server
         if (form.querySelector('[data-field="gate_out_guards"]')) {

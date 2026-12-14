@@ -29,6 +29,7 @@
     }
     // kode => [pertanyaan, jawaban aman, bagian, kelompok]
     $items = [];
+    $checklist = $s->checklist ?? $checklist;
     foreach ($checklist as $key => $section) {
         foreach ($section['groups'] as $group) {
             foreach ($group['items'] as $code => [$question, $expect]) {
@@ -165,6 +166,9 @@
                 <dt>Angkutan</dt><dd>{{ ($s->gate_transporter ?: $s->fwdnm) ?: '-' }}</dd>
                 <dt>Ekspedisi</dt><dd>{{ ($s->ekspedisinm ?? null) ?: '-' }}</dd>
                 <dt>Unit pemuat</dt><dd>{{ $s->gate_unit ?: '-' }}</dd>
+                @if ($truckTypeReady ?? false)
+                    <dt>Jenis truk</dt><dd>{{ ($s->gate_truck_type ?? null) ?: '-' }}</dd>
+                @endif
             @endif
             <dt>Driver</dt><dd>{{ ($s->gate_driver ?? null) ?: '-' }}{{ ($s->gate_driver_hp ?? null) ? ' · ' . $s->gate_driver_hp : '' }}</dd>
             @if ($ready)
