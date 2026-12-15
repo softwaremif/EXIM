@@ -1,7 +1,9 @@
 {{-- Halaman Pintu (ikon di header Security Gate): pintu per MIF, container menuju / menunggu pintu, riwayat hari ini.
      Data: GateDoorController::board. Pintu kosong di MIF pos security bisa langsung diisi (aktifkan lewat security.gate.door.activate).
      Pintu terisi: Selesai muat (security.gate.door.finish, pintu kosong, truk menunggu gate out) / Keluar pabrik: pilih jam
-     keluar lalu langsung simpan (security.gate.door.out; keluar cepat, hanya urutan jam yang dicek). --}}
+     keluar lalu langsung simpan (security.gate.door.out; keluar cepat, hanya urutan jam yang dicek).
+     Atur pintu (security pos MIF itu, akun lain bebas): tambah pintu (security.gate.dock.add), ganti nama (✎, security.gate.dock.name),
+     hapus pintu terakhir yang kosong (security.gate.dock.remove; nomor pintu tetap urut 1..n). --}}
 @php
     $dur = function ($at) {
         $m = (int) $at->diffInMinutes(now());
@@ -11,9 +13,13 @@
     $canAct = fn($mif) => $posMif === null || $posMif === $mif;
     $gate = \App\Http\Controllers\Security\GateController::class;
     // nama pintu + tombol ubah (security pos MIF itu); nama kosong = "Pintu N"
-    $doorNo = fn($mif, $p) => '<span class="dk-dock__no"><span data-door-label>' . e($gate::doorLabel($mif, $p)) . '</span>'
+    // pintu terakhir yang kosong (dan bukan satu-satunya) bisa dihapus: tombol hapus (ketuk 2x)
+    $doorNo = fn($mif, $p, $removable = false) => '<span class="dk-dock__no"><span data-door-label>' . e($gate::doorLabel($mif, $p)) . '</span>'
         . ($canAct($mif) ? '<button type="button" class="dk-rename" data-door-rename data-mif="' . $mif . '" data-pintu="' . $p . '" data-name="'
-            . e($gate::doorNames()[$mif][$p] ?? '') . '" aria-label="Ubah nama pintu ' . $p . ' MIF ' . $mif . '" title="Ubah nama pintu">✎</button>' : '') . '</span>';
+            . e($gate::doorNames()[$mif][$p] ?? '') . '" aria-label="Ubah nama pintu ' . $p . ' MIF ' . $mif . '" title="Ubah nama pintu">✎</button>' : '')
+        . ($canAct($mif) && $removable ? '<button type="button" class="dk-rename dk-remove" data-door-remove data-mif="' . $mif . '" data-pintu="' . $p
+            . '" aria-label="Hapus pintu ' . $p . ' MIF ' . $mif . '" title="Hapus pintu">' . view('menu.exim-export.security.partials.icon', ['name' => 'trash'])->render() . '</button>' : '')
+        . '</span>';
 @endphp
 <!doctype html>
 <html lang="id">
@@ -84,7 +90,7 @@
                                 </div>
                             @else
                                 <div class="dk-dock">
-                                    {!! $doorNo($mif, $p) !!}
+                                    {!! $doorNo($mif, $p, $p === count($b['doors']) && $p > 1) !!}
                                     <strong class="dk-dock__empty">Kosong</strong>
                                     @if ($canAct($mif) && $candidates)
                                         <form class="dk-fill" data-dock-fill data-mif="{{ $mif }}" data-pintu="{{ $p }}">
@@ -101,6 +107,21 @@
                                 </div>
                             @endif
                         @endforeach
+                        @if ($canAct($mif) && count($b['doors']) < $gate::MAX_DOORS)
+                            {{-- tambah pintu: nomor berikutnya, nama boleh dikosongkan ("Pintu N") --}}
+                            <form class="dk-dock dk-add" data-door-add data-mif="{{ $mif }}">
+                                <button type="button" class="sg-btn sg-btn--ghost dk-add__open" data-add-open>@include('menu.exim-export.security.partials.icon', ['name' => 'plus']) Tambah pintu</button>
+                                <div class="dk-add__form" hidden>
+                                    <label class="sg-label" for="dkAdd{{ $mif }}">Pintu {{ count($b['doors']) + 1 }} MIF {{ $mif }}</label>
+                                    <input class="sg-input" id="dkAdd{{ $mif }}" maxlength="30" placeholder="Nama (opsional), mis. Dock Timur" autocomplete="off">
+                                    <div class="dk-add__btns">
+                                        <button type="submit" class="sg-btn sg-btn--primary sg-btn--sm">Simpan</button>
+                                        <button type="button" class="sg-btn sg-btn--sm" data-add-cancel>Batal</button>
+                                    </div>
+                                </div>
+                                <p class="dk-err" hidden></p>
+                            </form>
+                        @endif
                     </div>
 
                     <div class="dk-list">
@@ -439,6 +460,76 @@
             }
         });
     }));
+    // tambah pintu: ketuk "Tambah pintu" -> nama (opsional) -> Simpan
+    const addUrl = @json(route('security.gate.dock.add'));
+    document.querySelectorAll('[data-door-add]').forEach(form => {
+        const openBtn = form.querySelector('[data-add-open]'), box = form.querySelector('.dk-add__form'), input = box.querySelector('input'), err = form.querySelector('.dk-err');
+        const show = on => { openBtn.hidden = on; box.hidden = !on; err.hidden = true; touched = on; if (on) input.focus(); else input.value = ''; };
+        openBtn.addEventListener('click', () => show(true));
+        form.querySelector('[data-add-cancel]').addEventListener('click', () => show(false));
+        input.addEventListener('keydown', ev => { if (ev.key === 'Escape') show(false); });
+        form.addEventListener('submit', async ev => {
+            ev.preventDefault();
+            const btn = form.querySelector('[type="submit"]');
+            const fd = new FormData();
+            fd.append('mif', form.dataset.mif);
+            fd.append('nama', input.value.trim());
+            btn.disabled = true;
+            btn.classList.add('is-loading');
+            err.hidden = true;
+            try {
+                const res = await fetch(addUrl, { method: 'POST', headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' }, body: fd });
+                let json = {};
+                try { json = await res.json(); } catch (x) {}
+                if (!res.ok) throw new Error(json.message || (json.errors ? Object.values(json.errors).flat()[0] : 'Gagal menambah pintu.'));
+                location.reload();
+            } catch (x) {
+                err.textContent = x.message;
+                err.hidden = false;
+                btn.disabled = false;
+                btn.classList.remove('is-loading');
+            }
+        });
+    });
+    // hapus pintu terakhir yang kosong: ketuk sekali -> minta konfirmasi, ketuk lagi (dalam 4 detik) -> dihapus
+    const removeUrl = @json(route('security.gate.dock.remove'));
+    document.querySelectorAll('[data-door-remove]').forEach(btn => {
+        const icon = btn.innerHTML;
+        let armed = null;
+        btn.addEventListener('click', async e => {
+            e.preventDefault();
+            e.stopPropagation();
+            const dock = btn.closest('.dk-dock');
+            let err = dock.querySelector(':scope > .dk-err');
+            if (!err) { err = document.createElement('p'); err.className = 'dk-err'; err.hidden = true; dock.appendChild(err); }
+            if (!armed) {
+                touched = true;
+                btn.textContent = 'Hapus pintu ini? Ketuk lagi';
+                btn.classList.add('is-armed');
+                armed = setTimeout(() => { armed = null; btn.innerHTML = icon; btn.classList.remove('is-armed'); touched = false; }, 4000);
+                return;
+            }
+            clearTimeout(armed);
+            btn.disabled = true;
+            err.hidden = true;
+            try {
+                const res = await fetch(removeUrl, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json', 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mif: Number(btn.dataset.mif), pintu: Number(btn.dataset.pintu) }) });
+                let json = {};
+                try { json = await res.json(); } catch (x) {}
+                if (!res.ok) throw new Error(json.message || 'Gagal menghapus pintu.');
+                location.reload();
+            } catch (x) {
+                armed = null;
+                err.textContent = x.message;
+                err.hidden = false;
+                btn.disabled = false;
+                btn.classList.remove('is-armed');
+                btn.innerHTML = icon;
+                touched = false;
+            }
+        });
+    });
     // papan diperbarui tiap menit selama terlihat, kecuali sedang memilih container / konfirmasi selesai muat
     document.addEventListener('change', () => { touched = true; });
     setInterval(() => { if (document.visibilityState === 'visible' && !touched) location.reload(); }, 60000);

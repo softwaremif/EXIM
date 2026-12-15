@@ -64,7 +64,7 @@ class GateDoorController extends GateController
         ]);
         $mif = (int) $v['mif'];
         $pintu = (int) $v['pintu'];
-        abort_if($pintu > self::DOORS[$mif], 422, "MIF {$mif} hanya punya " . self::DOORS[$mif] . ' pintu.');
+        abort_if($pintu > self::doors()[$mif], 422, "MIF {$mif} hanya punya " . self::doors()[$mif] . ' pintu.');
         $this->ensurePos($mif);
         // pintu hanya di MIF tempat container berada; pindahan harus diterima dulu
         $state = $this->stuffingState($cont);
@@ -268,6 +268,55 @@ class GateDoorController extends GateController
         return response()->json(['success' => true, 'message' => "Kedatangan diterima di MIF {$to}. Aktifkan pintu untuk mulai stuffing."]);
     }
 
+    // tambah pintu (halaman Pintu): nomor berikutnya, boleh langsung diberi nama; security pos MIF itu saja, akun lain bebas
+    public function addDoor(Request $request)
+    {
+        $v = $request->validate([
+            'mif'  => ['required', 'integer', Rule::in(array_keys(self::DOORS))],
+            'nama' => 'nullable|string|max:30',
+        ], ['nama.max' => 'Nama pintu maksimal 30 karakter.']);
+        $mif = (int) $v['mif'];
+        $this->ensureDoorPos($mif);
+        $name = trim(preg_replace('/\s+/', ' ', (string) ($v['nama'] ?? '')));
+        $pintu = self::changeDoorCount($mif, function ($n) use ($mif) {
+            abort_if($n >= self::MAX_DOORS, 422, "MIF {$mif} sudah punya " . self::MAX_DOORS . ' pintu (maksimal).');
+            return $n + 1;
+        });
+        // nomor baru: nama sisa pintu lama dengan nomor sama (pernah dihapus) diganti / dibersihkan
+        self::saveDoorName($mif, $pintu, $name);
+
+        return response()->json(['success' => true, 'pintu' => $pintu,
+            'message' => ($name !== '' ? "{$name} (P{$pintu})" : "Pintu {$pintu}") . " MIF {$mif} ditambahkan."]);
+    }
+
+    // hapus pintu terakhir (nomor terbesar) yang sedang kosong; nomor pintu tetap berurutan 1..n, minimal 1 pintu
+    public function removeDoor(Request $request)
+    {
+        $v = $request->validate([
+            'mif'   => ['required', 'integer', Rule::in(array_keys(self::DOORS))],
+            'pintu' => 'required|integer|min:1',
+        ]);
+        $mif = (int) $v['mif'];
+        $pintu = (int) $v['pintu'];
+        $this->ensureDoorPos($mif);
+        $label = self::doorLabel($mif, $pintu);
+        self::changeDoorCount($mif, function ($n) use ($mif, $pintu, $label) {
+            abort_if($pintu !== $n, 422, "Yang bisa dihapus hanya pintu terakhir MIF {$mif} (" . self::doorLabel($mif, $n) . ').');
+            abort_if($n <= 1, 422, "MIF {$mif} minimal punya 1 pintu.");
+            $this->ensureDoorFree($mif, $pintu);
+            return $n - 1;
+        });
+        self::saveDoorName($mif, $pintu, null);
+
+        return response()->json(['success' => true, 'message' => "{$label} MIF {$mif} dihapus."]);
+    }
+
+    protected function ensureDoorPos(int $mif): void
+    {
+        $pos = $this->posMif();
+        abort_if($pos !== null && $pos !== $mif, 403, "Pintu MIF {$mif} diatur oleh security MIF {$mif}.");
+    }
+
     // ubah nama pintu (halaman Pintu); security pos MIF itu saja, akun lain bebas. Nama kosong = kembali "Pintu N"
     public function renameDoor(Request $request)
     {
@@ -278,7 +327,7 @@ class GateDoorController extends GateController
         ], ['nama.max' => 'Nama pintu maksimal 30 karakter.']);
         $mif = (int) $v['mif'];
         $pintu = (int) $v['pintu'];
-        abort_if($pintu > self::DOORS[$mif], 422, "MIF {$mif} hanya punya " . self::DOORS[$mif] . ' pintu.');
+        abort_if($pintu > self::doors()[$mif], 422, "MIF {$mif} hanya punya " . self::doors()[$mif] . ' pintu.');
         $pos = $this->posMif();
         abort_if($pos !== null && $pos !== $mif, 403, "Nama pintu MIF {$mif} diubah oleh security MIF {$mif}.");
         $name = trim(preg_replace('/\s+/', ' ', (string) ($v['nama'] ?? '')));

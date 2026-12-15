@@ -255,10 +255,10 @@
         // warna badge aksi per kelompok
         const ACT_COLOR = {
             green: ['create', 'save', 'login', 'gate_in', 'add', 'load', 'receive', 'door_finish', 'complete', 'publish', 'arrive', 'stuffing_time', 'confirm', 'material_add'],
-            blue: ['update', 'edit', 'draft', 'stuffing', 'seal', 'merge', 'trip_save', 'sync_buyer', 'carton_check', 'door_activate', 'door_rename',
+            blue: ['update', 'edit', 'draft', 'stuffing', 'seal', 'merge', 'trip_save', 'sync_buyer', 'carton_check', 'door_activate', 'door_rename', 'door_add',
                 'set_invoice', 'set_peb', 'lock', 'status', 'material_qty', 'clear_notice', 'sync_status'],
             red: ['delete', 'cancel', 'cancel_truck', 'login_failed', 'media_delete', 'unload', 'unload_all', 'door_cancel', 'move_cancel',
-                'trip_release', 'uncomplete', 'delete_draft', 'material_delete'],
+                'trip_release', 'uncomplete', 'door_remove', 'delete_draft', 'material_delete'],
             purple: ['move', 'replace', 'gate_out', 'door_out'],
             amber: ['upload', 'upload_chunk', 'ocr_sim', 'net_test', 'net_test_result', 'download'],
         };

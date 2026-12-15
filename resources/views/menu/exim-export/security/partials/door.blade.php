@@ -102,7 +102,7 @@
         <div class="sg-field">
             <span class="sg-label">Aktifkan di pintu · MIF {{ $mif }}</span>
             <div class="sg-door__grid">
-                @foreach (range(1, $gate::DOORS[$mif]) as $p)
+                @foreach (range(1, $gate::doors()[$mif]) as $p)
                     @php $busy = $st->occupied[$mif][$p] ?? null; @endphp
                     <button type="button" class="sg-door__btn" data-door-activate data-mif="{{ $mif }}" data-pintu="{{ $p }}" {{ $busy ? 'disabled' : '' }}>
                         <strong>{{ $gate::doorLabel($mif, $p) }}</strong>

@@ -63,6 +63,8 @@ class LogActivity
         'security.gate.door.receive'          => ['security-gate', 'receive', 'Terima kedatangan pindahan'],
         'security.gate.door.out'              => ['security-gate', 'door_out', 'Catat keluar dari papan pintu'],
         'security.gate.dock.name'             => ['security-gate', 'door_rename', 'Ganti nama pintu'],
+        'security.gate.dock.add'              => ['security-gate', 'door_add', 'Tambah pintu'],
+        'security.gate.dock.remove'           => ['security-gate', 'door_remove', 'Hapus pintu'],
         // upload bertahap: satu baris per file (dicatat di potongan terakhir, saat file tersimpan); lihat uploadInfo()
         'security.gate.upload'                => ['security-gate', 'upload', 'Upload foto / video'],
         'security.gate.net.upload'            => ['security-gate', 'net_test', 'Tes koneksi (upload)'],
@@ -275,6 +277,10 @@ class LogActivity
                 ->filter()->unique()->implode(', ');
         }
         $desc = $label . ($ids !== '' ? ' ' . $ids : '') . ($contTxt !== '' ? ' · ' . $contTxt : '');
+        // atur pintu (tambah / hapus / ganti nama): pesan server sudah menyebut pintu & MIF
+        if (in_array($name, ['security.gate.dock.add', 'security.gate.dock.remove', 'security.gate.dock.name'], true) && is_string($message) && $message !== '') {
+            $desc = $label . ': ' . $message;
+        }
 
         [$subjectType, $subjectId] = $conts ? ['cont', $conts[0]] : ($exps ? ['export', $exps[0]] : $this->routeSubject($request));
         ActivityLogger::log($module, $action, $desc, $subjectType, $subjectId ?? null, $old ?: null, $new ?: null);

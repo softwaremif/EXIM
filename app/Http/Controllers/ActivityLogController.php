@@ -33,7 +33,7 @@ class ActivityLogController extends Controller
         'gate_in' => 'Gate in', 'gate_out' => 'Gate out', 'stuffing' => 'Muat', 'seal' => 'Seal', 'media_delete' => 'Hapus media',
         'cancel_truck' => 'Batal truk', 'carton_check' => 'Centang carton', 'door_activate' => 'Aktifkan pintu',
         'door_cancel' => 'Kosongkan pintu', 'door_finish' => 'Selesai muat', 'move' => 'Pindah MIF', 'move_cancel' => 'Batal pindah',
-        'receive' => 'Terima pindahan', 'door_out' => 'Keluar (pintu)', 'door_rename' => 'Ganti nama pintu',
+        'receive' => 'Terima pindahan', 'door_out' => 'Keluar (pintu)', 'door_rename' => 'Ganti nama pintu', 'door_add' => 'Tambah pintu', 'door_remove' => 'Hapus pintu',
         'stuffing_time' => 'Mulai / selesai stuffing', 'upload_chunk' => 'Upload potongan', 'upload' => 'Upload foto / video', 'net_test' => 'Tes koneksi',
         'net_test_result' => 'Hasil tes koneksi', 'ocr_sim' => 'OCR SIM',
         'confirm' => 'Simpan shipment', 'delete_draft' => 'Hapus draft', 'status' => 'Ubah status', 'material_add' => 'Tambah material',

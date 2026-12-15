@@ -150,7 +150,9 @@ class GateController extends Controller
      * Aksi dicatat security di pos masing-masing: GateDoorController.
      */
     const STUFFING_TABLE = 'cont_stuffing';
-    const DOORS = [1 => 2, 2 => 3];                              // MIF => jumlah pintu stuffing
+    const DOORS = [1 => 2, 2 => 3];                              // MIF => jumlah pintu stuffing bawaan (lihat doors())
+    const DOORS_FILE = 'doors.json';                             // storage/app: jumlah pintu per MIF yang diatur di halaman Pintu {"mif": n}
+    const MAX_DOORS = 20;                                        // batas jumlah pintu per MIF
     const DOOR_NAMES_FILE = 'door-names.json';                   // storage/app: nama pintu dari security {"mif": {"pintu": "nama"}}
     const SECURITY_POS = ['security1' => 1, 'security2' => 2];   // akun login security => pos MIF
     const MAX_LOADERS = 20;          // petugas muat (scan ID card); dokumen pengiriman mencetak min. 10 baris
@@ -2638,6 +2640,56 @@ class GateController extends Controller
         return $steps;
     }
 
+    /**
+     * Jumlah pintu per MIF: [mif => n], pintu bernomor 1..n (nomor dipakai di cont_stuffing.pintu & TV stuffing Packing).
+     * Daftar MIF tetap (DOORS); jumlahnya bisa ditambah / dikurangi di halaman Pintu (storage/app/doors.json).
+     */
+    public static function doors(): array
+    {
+        static $doors = null;
+        if ($doors === null) {
+            $raw = @file_get_contents(self::doorsPath());
+            $saved = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
+            $doors = self::DOORS;
+            foreach ($doors as $mif => $n) {
+                $v = (int) ($saved[$mif] ?? $n);
+                $doors[$mif] = max(1, min(self::MAX_DOORS, $v));
+            }
+        }
+        return $doors;
+    }
+
+    public static function doorsPath(): string
+    {
+        return storage_path('app/' . self::DOORS_FILE);
+    }
+
+    /**
+     * Ubah jumlah pintu satu MIF di bawah kunci file. $fn(int $jumlahSekarang): int $jumlahBaru (boleh abort).
+     * Mengembalikan jumlah baru.
+     */
+    public static function changeDoorCount(int $mif, callable $fn): int
+    {
+        $path = self::doorsPath();
+        $fh = fopen($path, 'c+');
+        flock($fh, LOCK_EX);
+        try {
+            $saved = json_decode(stream_get_contents($fh) ?: '[]', true) ?: [];
+            $current = max(1, min(self::MAX_DOORS, (int) ($saved[$mif] ?? self::DOORS[$mif])));
+            $next = (int) $fn($current);
+            $saved[$mif] = $next;
+            ksort($saved);
+            ftruncate($fh, 0);
+            rewind($fh);
+            fwrite($fh, json_encode($saved, JSON_PRETTY_PRINT));
+        } finally {
+            flock($fh, LOCK_UN);
+            fclose($fh);
+        }
+        @chmod($path, 0666);
+        return $next;
+    }
+
     /** nama pintu yang diisi security (halaman Pintu): [mif => [pintu => nama]] */
     public static function doorNames(): array
     {
@@ -2949,7 +3001,7 @@ class GateController extends Controller
         $last = $visits()->joinSub($latest, 'x', 'x.stfpk', '=', 's.stfpk')->whereNull('cont.gate_out_at')->get($cols)->keyBy('contpk');
 
         $board = ['unplaced' => []];
-        foreach (self::DOORS as $mif => $count) {
+        foreach (self::doors() as $mif => $count) {
             $board[$mif] = ['doors' => array_fill_keys(range(1, $count), null), 'incoming' => [], 'waiting' => [], 'done' => []];
         }
         $item = fn($r, $at) => (object) [
@@ -3007,7 +3059,7 @@ class GateController extends Controller
     {
         $pos = $this->posMif();
         $mifs = $pos !== null ? [$pos] : array_keys(self::DOORS);
-        $total = array_sum(array_intersect_key(self::DOORS, array_flip($mifs)));
+        $total = array_sum(array_intersect_key(self::doors(), array_flip($mifs)));
         return $activeVisits->whereIn('mif', $mifs)->count() . '/' . $total;
     }
 

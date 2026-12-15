@@ -133,6 +133,9 @@ Route::middleware(['check'])->group(function () {
     Route::get('/security/gate/dock', [GateDoorController::class, 'board'])->name('security.gate.dock');
     // nama pintu (diisi security di halaman Pintu)
     Route::post('/security/gate/dock/name', [GateDoorController::class, 'renameDoor'])->name('security.gate.dock.name');
+    // tambah / hapus pintu (halaman Pintu); sebelum route /security/gate/{contpk}/door supaya "dock" tidak dianggap contpk
+    Route::post('/security/gate/dock/door', [GateDoorController::class, 'addDoor'])->name('security.gate.dock.add');
+    Route::delete('/security/gate/dock/door', [GateDoorController::class, 'removeDoor'])->name('security.gate.dock.remove');
     // tes koneksi perangkat security ke server (sebelum route /security/gate/{contpk}/... supaya tidak tertangkap {contpk})
     Route::get('/security/gate/net-test/ping', [GateController::class, 'netPing'])->name('security.gate.net.ping');
     Route::post('/security/gate/net-test/upload', [GateController::class, 'netUpload'])->name('security.gate.net.upload');

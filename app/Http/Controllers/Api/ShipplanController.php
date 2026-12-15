@@ -123,7 +123,7 @@ class ShipplanController extends Controller
 
         return response()->json([
             'success'  => true,
-            'doors'    => $gate::DOORS,
+            'doors'    => $gate::doors(),
             'active'   => $active->map(fn($r) => ['contpk' => (int) $r->contpk, 'exportpk' => (int) $r->exportpk, 'mif' => (int) $r->mif, 'pintu' => (int) $r->pintu, 'masuk_at' => $r->masuk_at])->values(),
             'incoming' => $incoming,
             'waiting'  => $waiting->values(),

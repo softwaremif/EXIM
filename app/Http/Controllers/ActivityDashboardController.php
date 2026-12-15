@@ -66,7 +66,7 @@ class ActivityDashboardController extends Controller
         WHEN module = 'security-gate' AND action IN ('draft', 'gate_in') THEN 'inspect'
         WHEN module = 'security-gate' AND action = 'upload' THEN 'media'
         WHEN module = 'security-gate' AND action IN ('edit', 'media_delete') THEN 'gate_edit'
-        WHEN module = 'security-gate' AND action IN ('door_activate', 'door_cancel', 'door_finish', 'door_rename') THEN 'door'
+        WHEN module = 'security-gate' AND action IN ('door_activate', 'door_cancel', 'door_finish', 'door_rename', 'door_add', 'door_remove') THEN 'door'
         WHEN module = 'security-gate' AND action IN ('stuffing', 'carton_check') THEN 'load'
         WHEN module = 'security-gate' AND action = 'seal' THEN 'seal'
         WHEN module = 'security-gate' AND action IN ('gate_out', 'door_out') THEN 'out'
