@@ -8,11 +8,12 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Session;
 
 /**
- * Activity log otomatis (tabel exim.activity_logs, App\Services\ActivityLogger) KHUSUS proses Export & Security Gate:
- * hanya aksi tulis yang berhasil pada route di ROUTES / URI_ROUTES. Route lain (Import, Invoice, SPB, Finance, master tabel,
- * login / logout, dst.) tidak dicatat.
+ * Activity log otomatis (tabel exim.activity_logs, App\Services\ActivityLogger): proses Export & Security Gate
+ * (aksi tulis yang berhasil pada route di ROUTES / URI_ROUTES, termasuk potongan upload, tes koneksi, OCR SIM)
+ * plus login / login gagal / logout. Route lain (Import, Invoice, SPB, Finance, master tabel, dst.) tidak dicatat.
  * Yang dicatat: modul & aksi (lihat ROUTES), deskripsi siap-baca (SP / container terkait),
  * input yang dikirim (tanpa password / token / file), dan perubahan tabel export & cont (nilai lama -> baru,
  * dibandingkan sebelum & sesudah aksi). Gagal mencatat tidak pernah menggagalkan aksi.
@@ -62,13 +63,16 @@ class LogActivity
         'security.gate.door.receive'          => ['security-gate', 'receive', 'Terima kedatangan pindahan'],
         'security.gate.door.out'              => ['security-gate', 'door_out', 'Catat keluar dari papan pintu'],
         'security.gate.dock.name'             => ['security-gate', 'door_rename', 'Ganti nama pintu'],
+        'security.gate.upload'                => ['security-gate', 'upload_chunk', 'Upload potongan foto / video'],
+        'security.gate.net.upload'            => ['security-gate', 'net_test', 'Tes koneksi (upload)'],
+        'security.gate.net.result'            => ['security-gate', 'net_test_result', 'Tes koneksi (hasil)'],
+        'security.gate.ocr-sim'               => ['security-gate', 'ocr_sim', 'Baca foto SIM (OCR)'],
     ];
 
     /** route api tanpa nama (URI => [modul, aksi, label]) */
     private const URI_ROUTES = [
         'api/updateShipment' => ['container', 'stuffing_time', 'Mulai / selesai stuffing (dari Packing)'],
     ];
-    // tidak dicatat (tidak ada di ROUTES): potongan upload, tes koneksi, OCR SIM
 
     /** kunci input yang tidak disimpan (password, token, file / gambar / tanda tangan base64) */
     private const HIDE = '/pass(word)?|_token|token|sign_|^foto|photo|image|video|file|chunk|blob|base64/i';
@@ -78,12 +82,33 @@ class LogActivity
 
     public function handle(Request $request, Closure $next)
     {
+        $name = optional($request->route())->getName();
+
+        // logout (GET): nama user diambil sebelum session dihapus
+        if (in_array($name, ['logout', 'security.gate.logout'], true)) {
+            $who = [Session::get('userpk'), Session::get('login') ?: Session::get('username')];
+            $response = $next($request);
+            if ($who[0] || $who[1]) {
+                ActivityLogger::log('auth', 'logout', 'Logout' . ($name === 'security.gate.logout' ? ' (Security Gate)' : ''),
+                    'user', $who[0], null, null, $who[0], $who[1]);
+            }
+            return $response;
+        }
         if ($request->isMethodSafe()) {
             return $next($request);
         }
-        $name = optional($request->route())->getName();
+        // login / login gagal
+        if ($name === 'login') {
+            $response = $next($request);
+            try {
+                $this->logLogin($request);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('LogActivity gagal: ' . $e->getMessage());
+            }
+            return $response;
+        }
         $meta = $name !== null ? (self::ROUTES[$name] ?? null) : (self::URI_ROUTES[trim($request->path(), '/')] ?? null);
-        // hanya proses Export & Security Gate
+        // selain login / logout: hanya proses Export & Security Gate
         if ($meta === null || !ActivityLogger::ready()) {
             return $next($request);
         }
@@ -121,6 +146,17 @@ class LogActivity
             }
         }
         return true;
+    }
+
+    private function logLogin(Request $request): void
+    {
+        $user = trim((string) $request->input('username'));
+        if (Session::get('userpk')) {
+            ActivityLogger::log('auth', 'login', 'Login berhasil (' . $user . ')', 'user', Session::get('userpk'));
+        } else {
+            ActivityLogger::log('auth', 'login_failed', 'Login gagal (username ' . $user . ')', 'user', null,
+                null, ['username' => $user], null, $user);
+        }
     }
 
     // SP (exportpk) & container (contpk) yang disentuh request
@@ -217,7 +253,7 @@ class LogActivity
         }
         $desc = $label . ($ids !== '' ? ' ' . $ids : '') . ($contTxt !== '' ? ' · ' . $contTxt : '');
 
-        [$subjectType, $subjectId] = $conts ? ['cont', $conts[0]] : ($exps ? ['export', $exps[0]] : [$this->routeSubject($request)]);
+        [$subjectType, $subjectId] = $conts ? ['cont', $conts[0]] : ($exps ? ['export', $exps[0]] : $this->routeSubject($request));
         ActivityLogger::log($module, $action, $desc, $subjectType, $subjectId ?? null, $old ?: null, $new ?: null);
     }
 

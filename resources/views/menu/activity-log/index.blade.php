@@ -52,7 +52,7 @@
 <div class="al-wrap">
     <div class="al-head">
         <h1>Activity Log</h1>
-        <span class="al-sub">Riwayat proses Export (shipment plan, PO, container) dan Security Gate. Hanya bisa dibaca.</span>
+        <span class="al-sub">Riwayat proses Export (shipment plan, PO, container), Security Gate, serta login dan logout. Hanya bisa dibaca.</span>
     </div>
 
     @unless ($ready)

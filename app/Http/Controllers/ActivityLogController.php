@@ -35,7 +35,8 @@ class ActivityLogController extends Controller
         'cancel_truck' => 'Batal truk', 'carton_check' => 'Centang carton', 'door_activate' => 'Aktifkan pintu',
         'door_cancel' => 'Kosongkan pintu', 'door_finish' => 'Selesai muat', 'move' => 'Pindah MIF', 'move_cancel' => 'Batal pindah',
         'receive' => 'Terima pindahan', 'door_out' => 'Keluar (pintu)', 'door_rename' => 'Ganti nama pintu',
-        'stuffing_time' => 'Mulai / selesai stuffing',
+        'stuffing_time' => 'Mulai / selesai stuffing', 'upload_chunk' => 'Upload potongan', 'net_test' => 'Tes koneksi',
+        'net_test_result' => 'Hasil tes koneksi', 'ocr_sim' => 'OCR SIM',
     ];
 
     public function __construct()
