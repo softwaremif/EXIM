@@ -169,8 +169,8 @@ Route::middleware(['check'])->group(function () {
     // activity log (khusus grup IT, guserpk 34; dicek di ActivityLogController)
     Route::get('/activity-log', [ActivityLogController::class, 'index'])->name('activity-log.index');
     Route::get('/activity-log/data', [ActivityLogController::class, 'data'])->name('activity-log.data');
-    Route::get('/activity-log/export', [ActivityLogController::class, 'export'])->name('activity-log.export');
     Route::get('/activity-log/{id}', [ActivityLogController::class, 'show'])->whereNumber('id')->name('activity-log.show');
+    Route::delete('/activity-log/cleanup', [ActivityLogController::class, 'cleanup'])->name('activity-log.cleanup');
 });
 //Tabel
 Route::get('tabel-gudang', [TabelController::class, 'ListGudang'])->name('list.tab-gudang');
