@@ -63,7 +63,8 @@ class LogActivity
         'security.gate.door.receive'          => ['security-gate', 'receive', 'Terima kedatangan pindahan'],
         'security.gate.door.out'              => ['security-gate', 'door_out', 'Catat keluar dari papan pintu'],
         'security.gate.dock.name'             => ['security-gate', 'door_rename', 'Ganti nama pintu'],
-        'security.gate.upload'                => ['security-gate', 'upload_chunk', 'Upload potongan foto / video'],
+        // upload bertahap: satu baris per file (dicatat di potongan terakhir, saat file tersimpan); lihat uploadInfo()
+        'security.gate.upload'                => ['security-gate', 'upload', 'Upload foto / video'],
         'security.gate.net.upload'            => ['security-gate', 'net_test', 'Tes koneksi (upload)'],
         'security.gate.net.result'            => ['security-gate', 'net_test_result', 'Tes koneksi (hasil)'],
         'security.gate.ocr-sim'               => ['security-gate', 'ocr_sim', 'Baca foto SIM (OCR)'],
@@ -145,6 +146,10 @@ class LogActivity
 
         if ($meta[0] === 'import') {
             return $this->handleImport($request, $next, $name, $meta);
+        }
+        // upload bertahap: potongan selain yang terakhir tidak dicatat
+        if ($name === 'security.gate.upload' && !$this->isLastChunk($request)) {
+            return $next($request);
         }
 
         $before = null;
@@ -240,10 +245,19 @@ class LogActivity
             $action = $request->filled('exportpk') ? 'update' : 'create';
             $label = $action === 'create' ? 'Buat shipment plan' : 'Edit shipment plan';
         }
+        $upload = null;
+        if ($name === 'security.gate.upload') {
+            // potongan terakhir yang belum menyelesaikan file (mis. ditolak) tidak dicatat
+            if (!($response instanceof JsonResponse) || empty($response->getData(true)['done'])) {
+                return;
+            }
+            $upload = $this->uploadInfo($request);
+            $label = $upload['label'];
+        }
 
         // perubahan export / cont: hanya kolom yang berubah
         [$old, $new] = $before !== null ? $this->diff($before, $this->snapshot($exps, $conts)) : [[], []];
-        $input = $this->clean($request->except(['_token', '_method']));
+        $input = $upload ? $upload['input'] : $this->clean($request->except(['_token', '_method']));
         if ($input) {
             $new['input'] = $input;
         }
@@ -264,6 +278,41 @@ class LogActivity
 
         [$subjectType, $subjectId] = $conts ? ['cont', $conts[0]] : ($exps ? ['export', $exps[0]] : $this->routeSubject($request));
         ActivityLogger::log($module, $action, $desc, $subjectType, $subjectId ?? null, $old ?: null, $new ?: null);
+    }
+
+    // sama dengan GateController::upload(): last=1, atau index + 1 >= total
+    private function isLastChunk(Request $request): bool
+    {
+        $total = (int) $request->input('total', 0);
+        return $request->boolean('last') || ($total > 0 && (int) $request->input('index', 0) + 1 >= $total);
+    }
+
+    // ringkasan 1 file upload: jenis media, jumlah potongan, ukuran
+    private function uploadInfo(Request $request): array
+    {
+        $kind = (string) $request->input('kind');
+        $slot = (string) $request->input('slot');
+        $gate = \App\Http\Controllers\Security\GateController::class;
+        $what = [
+            'id'        => 'Foto identitas',
+            'video'     => 'Video pemeriksaan',
+            'out_video' => 'Video muat',
+        ][$kind] ?? null;
+        if ($kind === 'cont') {
+            $what = 'Foto container' . (isset($gate::CONT_PHOTO_SLOTS[$slot]) ? ' (' . $gate::CONT_PHOTO_SLOTS[$slot][0] . ')' : '');
+        } elseif (isset($gate::OUT_PHOTO_KINDS[$kind])) {
+            $what = 'Foto ' . \Illuminate\Support\Str::lower($gate::OUT_PHOTO_KINDS[$kind][0]);
+        }
+        $chunk = $request->file('chunk');
+        $bytes = $request->has('offset') ? (int) $request->input('offset') + ($chunk ? (int) $chunk->getSize() : 0) : null;
+        $input = array_filter([
+            'jenis'          => $kind,
+            'slot'           => $slot ?: null,
+            'jumlah_potongan' => (int) $request->input('index', 0) + 1,
+            'ukuran'         => $bytes !== null ? ($bytes >= 1048576 ? round($bytes / 1048576, 1) . ' MB' : round($bytes / 1024) . ' KB') : null,
+            'upload_id'      => (string) $request->input('upload_id'),
+        ], fn($v) => $v !== null && $v !== '');
+        return ['label' => 'Upload ' . lcfirst($what ?: 'foto / video'), 'input' => $input];
     }
 
     // perubahan per tabel: hanya kolom yang berubah; baris baru / dihapus ditandai

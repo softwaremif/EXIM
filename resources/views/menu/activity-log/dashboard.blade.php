@@ -1269,7 +1269,7 @@
         const DB_MIF_COLOR = { 1: '#2563eb', 2: '#ea580c', 0: '#a1a1aa' };
         const DB_PROC_SHORT = { sp_save: 'Shipment plan', sp_status: 'Publish/lock', sp_merge: 'Gabung', sp_doc: 'Invoice/PEB', po: 'PO',
             cont_data: 'Data cont.', cont_load: 'Load ctn', cont_swap: 'Ganti cont.', sp_cancel: 'Cancel SP',
-            arrive: 'Tiba', inspect: 'Gate in', gate_edit: 'Edit', door: 'Pintu', load: 'Muat', seal: 'Seal', out: 'Gate out',
+            arrive: 'Tiba', inspect: 'Gate in', media: 'Foto & video', gate_edit: 'Edit', door: 'Pintu', load: 'Muat', seal: 'Seal', out: 'Gate out',
             move: 'Pindah MIF', gate_cancel: 'Batal truk',
             imp_plan: 'Plan import', imp_edit: 'Edit import', imp_mat: 'Material', imp_po: 'Notif / sinkron PO', imp_dl: 'Download', imp_cancel: 'Cancel import' };
         let dbProcData = null, dbProcStage = '', dbPmKey = null, dbPmMif = '';

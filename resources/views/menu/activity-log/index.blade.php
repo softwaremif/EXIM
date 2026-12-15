@@ -260,7 +260,7 @@
             red: ['delete', 'cancel', 'cancel_truck', 'login_failed', 'media_delete', 'unload', 'unload_all', 'door_cancel', 'move_cancel',
                 'trip_release', 'uncomplete', 'delete_draft', 'material_delete'],
             purple: ['move', 'replace', 'gate_out', 'door_out'],
-            amber: ['upload_chunk', 'ocr_sim', 'net_test', 'net_test_result', 'download'],
+            amber: ['upload', 'upload_chunk', 'ocr_sim', 'net_test', 'net_test_result', 'download'],
         };
         const actColor = a => Object.keys(ACT_COLOR).find(k => ACT_COLOR[k].includes(a)) || '';
 

@@ -34,6 +34,7 @@ class ActivityDashboardController extends Controller
         'imp_cancel' => ['Cancel / hapus draft', 'Import', 'bi-x-circle'],
         'arrive'     => ['Catat jam tiba', 'Security Gate', 'bi-clock'],
         'inspect'    => ['Pemeriksaan (gate in)', 'Security Gate', 'bi-clipboard-check'],
+        'media'      => ['Upload foto & video', 'Security Gate', 'bi-camera'],
         'gate_edit'  => ['Edit data container', 'Security Gate', 'bi-pencil-square'],
         'door'       => ['Pintu stuffing', 'Security Gate', 'bi-door-open'],
         'load'       => ['Muat & centang carton', 'Security Gate', 'bi-boxes'],
@@ -63,6 +64,7 @@ class ActivityDashboardController extends Controller
         WHEN module = 'import' AND action IN ('cancel', 'delete_draft') THEN 'imp_cancel'
         WHEN module = 'security-gate' AND action = 'arrive' THEN 'arrive'
         WHEN module = 'security-gate' AND action IN ('draft', 'gate_in') THEN 'inspect'
+        WHEN module = 'security-gate' AND action = 'upload' THEN 'media'
         WHEN module = 'security-gate' AND action IN ('edit', 'media_delete') THEN 'gate_edit'
         WHEN module = 'security-gate' AND action IN ('door_activate', 'door_cancel', 'door_finish', 'door_rename') THEN 'door'
         WHEN module = 'security-gate' AND action IN ('stuffing', 'carton_check') THEN 'load'
@@ -213,7 +215,7 @@ class ActivityDashboardController extends Controller
             COUNT(DISTINCT CASE WHEN user_id IS NOT NULL AND action <> 'login_failed' THEN user_id END) AS users,
             SUM(module = 'auth' AND action = 'login') AS logins,
             SUM(action = 'login_failed') AS login_failed,
-            SUM((" . self::PROCESS_SQL . ") IN ('arrive','inspect','gate_edit','door','load','seal','out','move','gate_cancel')) AS security,
+            SUM((" . self::PROCESS_SQL . ") IN ('arrive','inspect','media','gate_edit','door','load','seal','out','move','gate_cancel')) AS security,
             SUM((" . self::PROCESS_SQL . ") IN ('sp_save','sp_status','sp_merge','sp_doc','sp_cancel','po','cont_data','cont_load','cont_swap')) AS export,
             SUM(module = 'import') AS import
         ")->first();
