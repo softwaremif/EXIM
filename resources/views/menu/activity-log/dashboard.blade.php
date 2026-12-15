@@ -1,5 +1,5 @@
 {{-- Dashboard aktivitas user EXIM (khusus IT, guserpk 34). Tampilan mengikuti Dashboard aktivitas Packing List.
-     Data: ActivityDashboardController (activity_logs: proses Export & Security, login / logout). --}}
+     Data: ActivityDashboardController (activity_logs: proses Export, Import & Security, login / logout). --}}
 @extends('layout.main')
 
 @section('css_custom')
@@ -809,7 +809,7 @@
         <div class="db-toolbar">
             <div>
                 <h1>Dashboard aktivitas user</h1>
-                <div class="sub" id="dbRangeLabel">Sumber: Activity Log Export &amp; Security</div>
+                <div class="sub" id="dbRangeLabel">Sumber: Activity Log Export, Import &amp; Security</div>
             </div>
             <div class="db-controls">
                 <div class="db-seg" id="dbMif" title="Factory user (kolom pos)">
@@ -892,8 +892,8 @@
                 <div class="db-card-body"><div class="db-chart tall"><canvas id="dbProcTrend" role="img" aria-label="Grafik tren per proses kerja"></canvas></div></div>
             </section>
             <section class="db-card db-span-4">
-                <div class="db-card-head"><h2>Export vs Security</h2><span class="hint">porsi proses</span></div>
-                <div class="db-card-body"><div class="db-chart tall"><canvas id="dbStageDonut" role="img" aria-label="Donut komposisi proses Export dan Security"></canvas></div></div>
+                <div class="db-card-head"><h2>Export, Import &amp; Security</h2><span class="hint">porsi proses</span></div>
+                <div class="db-card-body"><div class="db-chart tall"><canvas id="dbStageDonut" role="img" aria-label="Donut komposisi proses Export, Import dan Security"></canvas></div></div>
             </section>
             <section class="db-card db-span-6">
                 <div class="db-card-head"><h2 id="dbPmTitle2">Proses per MIF</h2><span class="hint">jumlah proses</span></div>
@@ -1016,12 +1016,13 @@
             'po': '#6250d6',
             'container': '#eda100',
             'security-gate': '#1baf7a',
+            'import': '#e87ba4',
             'auth': '#a1a1aa',
             'activity-log': '#d4d4d8',
         };
         const DB_MODULE_ORDER = Object.keys(DB_MODULE_COLORS);
         // aksi yang ditandai merah (perlu perhatian)
-        const DB_PROBLEM = ['login_failed', 'cancel', 'cancel_truck', 'door_cancel', 'move_cancel', 'unload_all', 'media_delete', 'delete'];
+        const DB_PROBLEM = ['login_failed', 'cancel', 'cancel_truck', 'door_cancel', 'move_cancel', 'unload_all', 'media_delete', 'delete', 'delete_draft', 'material_delete'];
 
         const DB_PRESETS = {
             'Hari ini': () => [moment(), moment()],
@@ -1086,7 +1087,7 @@
                 renderList('#dbFeed', d.recent, 'Belum ada aktivitas pada periode ini.');
                 renderMatrix(d.modules);
                 $('#dbUpdated').text(fmtTime(d.generated_at));
-                $('#dbRangeLabel').text(`Sumber: Activity Log Export & Security · ${dbMif ? 'MIF ' + dbMif : 'semua factory'} · ${fmtTime(d.range.from, true)} – ${fmtTime(d.range.to, true)}`);
+                $('#dbRangeLabel').text(`Sumber: Activity Log Export, Import & Security · ${dbMif ? 'MIF ' + dbMif : 'semua factory'} · ${fmtTime(d.range.from, true)} – ${fmtTime(d.range.to, true)}`);
             }).fail(function() {
                 dbToast('Gagal memuat data dashboard.', 'error');
             }).always(function() {
@@ -1125,8 +1126,8 @@
             const tiles = [
                 ['total', 'Total aktivitas', 'bi-activity', null],
                 ['users', 'User aktif', 'bi-person', null],
-                ['logins', 'Login', 'bi-box-arrow-in-right', null],
                 ['export', 'Proses Export', 'bi-box-seam', null],
+                ['import', 'Proses Import', 'bi-box-arrow-in-down', null],
                 ['security', 'Proses Security', 'bi-shield-check', null],
                 ['login_failed', 'Login gagal', 'bi-person-lock', false],
             ];
@@ -1269,7 +1270,8 @@
         const DB_PROC_SHORT = { sp_save: 'Shipment plan', sp_status: 'Publish/lock', sp_merge: 'Gabung', sp_doc: 'Invoice/PEB', po: 'PO',
             cont_data: 'Data cont.', cont_load: 'Load ctn', cont_swap: 'Ganti cont.', sp_cancel: 'Cancel SP',
             arrive: 'Tiba', inspect: 'Gate in', gate_edit: 'Edit', door: 'Pintu', load: 'Muat', seal: 'Seal', out: 'Gate out',
-            move: 'Pindah MIF', gate_cancel: 'Batal truk' };
+            move: 'Pindah MIF', gate_cancel: 'Batal truk',
+            imp_plan: 'Plan import', imp_edit: 'Edit import', imp_mat: 'Material', imp_po: 'Notif / sinkron PO', imp_dl: 'Download', imp_cancel: 'Cancel import' };
         let dbProcData = null, dbProcStage = '', dbPmKey = null, dbPmMif = '';
 
         const personName = u => u.name || 'userpk ' + u.user;
@@ -1407,7 +1409,7 @@
         const DB_PROC_PAL = ['#2563eb', '#ea580c', '#0d9488', '#9333ea', '#ca8a04', '#db2777', '#0891b2', '#65a30d', '#dc2626', '#4f46e5',
             '#0f766e', '#c2410c', '#7c3aed', '#a16207', '#be185d', '#0e7490', '#4d7c0f', '#b91c1c', '#475569', '#78716c'];
         const procColor = key => DB_PROC_PAL[Math.max(0, Object.keys(DB_PROC_SHORT).indexOf(key)) % DB_PROC_PAL.length];
-        const DB_STAGE_COLORS = { 'Export': '#2563eb', 'Security Gate': '#0d9488' };
+        const DB_STAGE_COLORS = { 'Export': '#2563eb', 'Import': '#db2777', 'Security Gate': '#0d9488' };
         const dbGrid = 'rgba(148,163,184,.18)';
         // buat ulang grafik; data kosong -> keterangan di tengah area grafik
         function dbChart(id, cfg, emptyText) {

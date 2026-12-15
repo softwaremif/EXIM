@@ -70,6 +70,7 @@
         .module-badge.mod-shipplan { background: #dcfce7; color: #166534; }
         .module-badge.mod-container { background: #fef3c7; color: #b45309; }
         .module-badge.mod-po { background: #ede9fe; color: #6d28d9; }
+        .module-badge.mod-import { background: #fce7f3; color: #9d174d; }
         .module-badge.mod-auth { background: #fee2e2; color: #991b1b; }
         .cell-stack { text-align: left; line-height: 1.35; white-space: normal; }
         .cell-stack .cs-kind { font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #94a3b8; }
@@ -253,13 +254,13 @@
 
         // warna badge aksi per kelompok
         const ACT_COLOR = {
-            green: ['create', 'save', 'login', 'gate_in', 'add', 'load', 'receive', 'door_finish', 'complete', 'publish', 'arrive', 'stuffing_time'],
+            green: ['create', 'save', 'login', 'gate_in', 'add', 'load', 'receive', 'door_finish', 'complete', 'publish', 'arrive', 'stuffing_time', 'confirm', 'material_add'],
             blue: ['update', 'edit', 'draft', 'stuffing', 'seal', 'merge', 'trip_save', 'sync_buyer', 'carton_check', 'door_activate', 'door_rename',
-                'set_invoice', 'set_peb', 'lock'],
+                'set_invoice', 'set_peb', 'lock', 'status', 'material_qty', 'clear_notice', 'sync_status'],
             red: ['delete', 'cancel', 'cancel_truck', 'login_failed', 'media_delete', 'unload', 'unload_all', 'door_cancel', 'move_cancel',
-                'trip_release', 'uncomplete'],
+                'trip_release', 'uncomplete', 'delete_draft', 'material_delete'],
             purple: ['move', 'replace', 'gate_out', 'door_out'],
-            amber: ['upload_chunk', 'ocr_sim', 'net_test', 'net_test_result'],
+            amber: ['upload_chunk', 'ocr_sim', 'net_test', 'net_test_result', 'download'],
         };
         const actColor = a => Object.keys(ACT_COLOR).find(k => ACT_COLOR[k].includes(a)) || '';
 
@@ -325,7 +326,8 @@
             let html = '';
             const statusText = { baru: 'Baris baru', dihapus: 'Baris dihapus', ubah: 'Diubah' };
             (row.changes || []).forEach(function (c) {
-                const name = c.table === 'export' ? 'SP' + String(c.pk).padStart(4, '0') : 'Container #' + c.pk;
+                const name = { export: 'SP' + String(c.pk).padStart(4, '0'), cont: 'Container #' + c.pk, import: 'Shipment import #' + c.pk,
+                    importdt: 'Material shipment #' + c.pk, po: 'PO #' + c.pk }[c.table] || (c.table + ' #' + c.pk);
                 html += `<div class="diff-section-title"><i class="bi bi-pencil-square"></i>${esc(name)}<span class="diff-tag">${esc(c.table)}</span>
                     <span class="diff-note">${esc(statusText[c.status] || c.status)} &middot; ${c.cols.length} kolom</span></div>`;
                 html += '<table class="diff-table"><thead><tr><th style="width:28%">Field</th><th>Sebelum</th><th>Sesudah</th></tr></thead><tbody>';

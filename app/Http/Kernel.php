@@ -38,7 +38,7 @@ class Kernel extends HttpKernel
             \App\Http\Middleware\VerifyCsrfToken::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
             \App\Http\Middleware\PushRealtime::class,
-            \App\Http\Middleware\LogActivity::class,   // activity log proses Export & Security (exim.activity_logs)
+            \App\Http\Middleware\LogActivity::class,   // activity log proses Export, Import & Security (exim.activity_logs)
         ],
 
         'api' => [

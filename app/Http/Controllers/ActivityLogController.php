@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Session;
 
 /**
- * Menu Activity Log (tabel exim.activity_logs, diisi middleware LogActivity / ActivityLogger): proses Export & Security Gate
+ * Menu Activity Log (tabel exim.activity_logs, diisi middleware LogActivity / ActivityLogger): proses Export, Import & Security Gate
  * serta login / logout. Khusus grup IT (guserpk GUSER_IT). Tampilan mengikuti Activity Log Packing List (EasyUI datagrid):
  * daftar, filter, detail perubahan, dan hapus log lama per batas tanggal.
  */
@@ -21,7 +21,7 @@ class ActivityLogController extends Controller
     /** label modul & aksi untuk tampilan (yang tidak terdaftar tampil apa adanya) */
     const MODULES = [
         'shipplan' => 'Shipment plan', 'po' => 'PO', 'container' => 'Container',
-        'security-gate' => 'Security Gate', 'auth' => 'Login / logout', 'activity-log' => 'Activity log',
+        'security-gate' => 'Security Gate', 'import' => 'Import', 'auth' => 'Login / logout', 'activity-log' => 'Activity log',
     ];
     const ACTIONS = [
         'create' => 'Buat', 'update' => 'Ubah', 'save' => 'Simpan', 'delete' => 'Hapus', 'cancel' => 'Batal',
@@ -36,7 +36,12 @@ class ActivityLogController extends Controller
         'receive' => 'Terima pindahan', 'door_out' => 'Keluar (pintu)', 'door_rename' => 'Ganti nama pintu',
         'stuffing_time' => 'Mulai / selesai stuffing', 'upload_chunk' => 'Upload potongan', 'net_test' => 'Tes koneksi',
         'net_test_result' => 'Hasil tes koneksi', 'ocr_sim' => 'OCR SIM',
+        'confirm' => 'Simpan shipment', 'delete_draft' => 'Hapus draft', 'status' => 'Ubah status', 'material_add' => 'Tambah material',
+        'material_qty' => 'Ubah qty material', 'material_delete' => 'Hapus material', 'clear_notice' => 'Tutup notifikasi PO',
+        'sync_status' => 'Sinkron status PO', 'download' => 'Download Excel',
     ];
+    /** tabel yang perubahannya disimpan middleware LogActivity (nilai lama -> baru) */
+    const DIFF_TABLES = ['export', 'cont', 'import', 'importdt', 'po'];
 
     public function __construct()
     {
@@ -141,7 +146,7 @@ class ActivityLogController extends Controller
                 $q->where($col, (string) $request->query($col));
             }
         }
-        // cari: SP0123 / angka (exportpk / contpk / userpk) / teks deskripsi / user / IP
+        // cari: SP0123 / angka (exportpk / contpk / importpk / userpk) / teks deskripsi (termasuk no. PO import) / user / IP
         $term = trim((string) $request->query('search', ''));
         if ($term !== '') {
             $q->where(function ($w) use ($term) {
@@ -232,6 +237,46 @@ class ActivityLogController extends Controller
             }
         }
 
+        // shipment plan import (db SIG): PO, supplier, status
+        $impIds = $ids('import');
+        if ($impIds) {
+            try {
+                $sig = DB::connection('mysql_sig');
+                $imps = $sig->table('import')->whereIn('importpk', $impIds)->get(['importpk', 'stsimpk'])->keyBy('importpk');
+                $dts = $sig->table('importdt')->join('po', 'po.popk', '=', 'importdt.popk')->leftJoin('sup', 'sup.suppk', '=', 'po.suppk')
+                    ->whereIn('importdt.importpk', $impIds)->select('importdt.importpk', 'importdt.stsdt', 'po.pono', 'sup.supnm')
+                    ->distinct()->get()->groupBy('importpk');
+            } catch (\Throwable $e) {
+                $imps = $dts = collect();
+            }
+            $sts = [0 => 'On Hold', 1 => 'En Route', 2 => 'Arrived at Port', 3 => 'In house'];
+            foreach ($impIds as $id) {
+                $i = $imps->get($id);
+                $d = $dts->get($id, collect());
+                $pos = $d->pluck('pono')->filter()->unique()->values();
+                $parts = array_filter([
+                    $pos->count() ? ($pos->count() > 2 ? $pos->take(2)->implode(', ') . ' +' . ($pos->count() - 2) : $pos->implode(', ')) : null,
+                    $d->pluck('supnm')->filter()->first(),
+                    $i ? ($d->contains('stsdt', '1') ? 'Draft' : ($sts[(int) $i->stsimpk] ?? null)) : null,
+                ]);
+                $out['import:' . $id] = ['kind' => 'Shipment import', 'title' => '#' . $id,
+                    'sub' => $i ? implode(' · ', $parts) : 'Data sudah tidak ada'];
+            }
+        }
+        $poIds = $ids('po_sig');
+        if ($poIds) {
+            try {
+                $pos = DB::connection('mysql_sig')->table('po')->leftJoin('sup', 'sup.suppk', '=', 'po.suppk')
+                    ->whereIn('po.popk', $poIds)->get(['po.popk', 'po.pono', 'sup.supnm'])->keyBy('popk');
+            } catch (\Throwable $e) {
+                $pos = collect();
+            }
+            foreach ($poIds as $id) {
+                $p = $pos->get($id);
+                $out['po_sig:' . $id] = ['kind' => 'PO import', 'title' => $p->pono ?? ('PO #' . $id), 'sub' => $p->supnm ?? null];
+            }
+        }
+
         $userIds = $ids('user');
         if ($userIds) {
             $users = $this->userInfo($userIds);
@@ -253,7 +298,7 @@ class ActivityLogController extends Controller
         $new = is_array($new) ? $new : [];
 
         $changes = [];
-        foreach (['export', 'cont'] as $t) {
+        foreach (self::DIFF_TABLES as $t) {
             foreach (array_unique(array_merge(array_keys($old[$t] ?? []), array_keys($new[$t] ?? []))) as $pk) {
                 $o = $old[$t][$pk] ?? [];
                 $n = $new[$t][$pk] ?? [];
@@ -266,8 +311,8 @@ class ActivityLogController extends Controller
                 $changes[] = ['table' => $t, 'pk' => $pk, 'status' => $status, 'cols' => $cols];
             }
         }
-        $otherOld = array_diff_key($old, array_flip(['export', 'cont']));
-        $otherNew = array_diff_key($new, array_flip(['export', 'cont', 'input', 'pesan']));
+        $otherOld = array_diff_key($old, array_flip(self::DIFF_TABLES));
+        $otherNew = array_diff_key($new, array_flip(array_merge(self::DIFF_TABLES, ['input', 'pesan'])));
 
         return [
             'changes'    => $changes,

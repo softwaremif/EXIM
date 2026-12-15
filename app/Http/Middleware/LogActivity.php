@@ -11,12 +11,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Session;
 
 /**
- * Activity log otomatis (tabel exim.activity_logs, App\Services\ActivityLogger): proses Export & Security Gate
- * (aksi tulis yang berhasil pada route di ROUTES / URI_ROUTES, termasuk potongan upload, tes koneksi, OCR SIM)
- * plus login / login gagal / logout. Route lain (Import, Invoice, SPB, Finance, master tabel, dst.) tidak dicatat.
- * Yang dicatat: modul & aksi (lihat ROUTES), deskripsi siap-baca (SP / container terkait),
- * input yang dikirim (tanpa password / token / file), dan perubahan tabel export & cont (nilai lama -> baru,
- * dibandingkan sebelum & sesudah aksi). Gagal mencatat tidak pernah menggagalkan aksi.
+ * Activity log otomatis (tabel exim.activity_logs, App\Services\ActivityLogger): proses Export, Import & Security Gate
+ * (aksi tulis yang berhasil pada route di ROUTES / URI_ROUTES, termasuk potongan upload, tes koneksi, OCR SIM;
+ * plus download Excel di GET_ROUTES) dan login / login gagal / logout. Route lain (Invoice, SPB, Finance, master tabel, dst.) tidak dicatat.
+ * Yang dicatat: modul & aksi (lihat ROUTES), deskripsi siap-baca (SP / container / shipment import & PO terkait),
+ * input yang dikirim (tanpa password / token / file), dan perubahan tabel (nilai lama -> baru, dibandingkan sebelum & sesudah aksi):
+ * export & cont (db exim), import, importdt & po (db SIG, koneksi mysql_sig). Gagal mencatat tidak pernah menggagalkan aksi.
  */
 class LogActivity
 {
@@ -67,7 +67,27 @@ class LogActivity
         'security.gate.net.upload'            => ['security-gate', 'net_test', 'Tes koneksi (upload)'],
         'security.gate.net.result'            => ['security-gate', 'net_test_result', 'Tes koneksi (hasil)'],
         'security.gate.ocr-sim'               => ['security-gate', 'ocr_sim', 'Baca foto SIM (OCR)'],
+        // import (shipment plan import, data di db SIG)
+        'exim.import.ship.createDraft'        => ['import', 'draft', 'Buat draft shipment plan import'],
+        'exim.import.ship.confirm'            => ['import', 'confirm', 'Simpan shipment plan import'],
+        'exim.import.ship.deleteDraft'        => ['import', 'delete_draft', 'Hapus draft shipment plan import'],
+        'exim.import.ship.update'             => ['import', 'update', 'Edit shipment plan import'],
+        'exim.import.ship.changeStatus'       => ['import', 'status', 'Ubah status shipment import'],
+        'exim.import.ship.cancel'             => ['import', 'cancel', 'Cancel shipment plan import'],
+        'exim.import.ship.addMaterials'       => ['import', 'material_add', 'Tambah material ke shipment import'],
+        'exim.import.ship.updateQty'          => ['import', 'material_qty', 'Ubah qty material shipment import'],
+        'exim.import.ship.deleteMaterial'     => ['import', 'material_delete', 'Hapus material dari shipment import'],
+        'exim.import.clearNotice'             => ['import', 'clear_notice', 'Tutup notifikasi PO (approved / revisi)'],
+        'exim.import.order.syncStatus'        => ['import', 'sync_status', 'Sinkron status PO import'],
     ];
+
+    /** route GET yang tetap dicatat (download) */
+    private const GET_ROUTES = [
+        'exim.import.ship.export'             => ['import', 'download', 'Download Excel shipment planning import'],
+    ];
+
+    /** route modul import: subjek & perubahan dari tabel import / importdt / po (koneksi mysql_sig) */
+    private const SIG = 'mysql_sig';
 
     /** route api tanpa nama (URI => [modul, aksi, label]) */
     private const URI_ROUTES = [
@@ -78,7 +98,7 @@ class LogActivity
     private const HIDE = '/pass(word)?|_token|token|sign_|^foto|photo|image|video|file|chunk|blob|base64/i';
 
     /** kolom export / cont yang tidak dibandingkan (berubah sendiri / tidak bermakna) */
-    private const IGNORE_COLS = ['dateupdt', 'gate_edit_at', 'gate_edit_userpk', 'gate_draft_at'];
+    private const IGNORE_COLS = ['dateupdt', 'dateupdtim', 'gate_edit_at', 'gate_edit_userpk', 'gate_draft_at'];
 
     public function handle(Request $request, Closure $next)
     {
@@ -95,7 +115,17 @@ class LogActivity
             return $response;
         }
         if ($request->isMethodSafe()) {
-            return $next($request);
+            $response = $next($request);
+            if ($name !== null && isset(self::GET_ROUTES[$name]) && $this->succeeded($response)) {
+                try {
+                    [$module, $action, $label] = self::GET_ROUTES[$name];
+                    $input = $this->clean($request->query());
+                    ActivityLogger::log($module, $action, $label, null, null, null, $input ? ['input' => $input] : null);
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('LogActivity gagal: ' . $e->getMessage());
+                }
+            }
+            return $response;
         }
         // login / login gagal
         if ($name === 'login') {
@@ -108,9 +138,13 @@ class LogActivity
             return $response;
         }
         $meta = $name !== null ? (self::ROUTES[$name] ?? null) : (self::URI_ROUTES[trim($request->path(), '/')] ?? null);
-        // selain login / logout: hanya proses Export & Security Gate
+        // selain login / logout: hanya proses Export, Import & Security Gate
         if ($meta === null || !ActivityLogger::ready()) {
             return $next($request);
+        }
+
+        if ($meta[0] === 'import') {
+            return $this->handleImport($request, $next, $name, $meta);
         }
 
         $before = null;
@@ -208,32 +242,7 @@ class LogActivity
         }
 
         // perubahan export / cont: hanya kolom yang berubah
-        $old = $new = [];
-        if ($before !== null) {
-            $after = $this->snapshot($exps, $conts);
-            foreach (['export', 'cont'] as $t) {
-                foreach ($after[$t] + $before[$t] as $pk => $_) {
-                    $b = $before[$t][$pk] ?? null;
-                    $a = $after[$t][$pk] ?? null;
-                    if ($b === null && $a !== null) {
-                        $new[$t][$pk] = ['_baru' => true] + $this->compact($a);
-                        continue;
-                    }
-                    if ($a === null && $b !== null) {
-                        $old[$t][$pk] = $this->compact($b);
-                        $new[$t][$pk] = ['_dihapus' => true];
-                        continue;
-                    }
-                    foreach ($a as $col => $v) {
-                        if (in_array($col, self::IGNORE_COLS, true) || (string) ($b[$col] ?? '') === (string) $v) {
-                            continue;
-                        }
-                        $old[$t][$pk][$col] = $this->clip($b[$col] ?? null);
-                        $new[$t][$pk][$col] = $this->clip($v);
-                    }
-                }
-            }
-        }
+        [$old, $new] = $before !== null ? $this->diff($before, $this->snapshot($exps, $conts)) : [[], []];
         $input = $this->clean($request->except(['_token', '_method']));
         if ($input) {
             $new['input'] = $input;
@@ -255,6 +264,131 @@ class LogActivity
 
         [$subjectType, $subjectId] = $conts ? ['cont', $conts[0]] : ($exps ? ['export', $exps[0]] : $this->routeSubject($request));
         ActivityLogger::log($module, $action, $desc, $subjectType, $subjectId ?? null, $old ?: null, $new ?: null);
+    }
+
+    // perubahan per tabel: hanya kolom yang berubah; baris baru / dihapus ditandai
+    private function diff(array $before, array $after): array
+    {
+        $old = $new = [];
+        foreach ($after as $t => $rows) {
+            foreach ($rows + ($before[$t] ?? []) as $pk => $_) {
+                $b = $before[$t][$pk] ?? null;
+                $a = $after[$t][$pk] ?? null;
+                if ($b === null && $a !== null) {
+                    $new[$t][$pk] = ['_baru' => true] + $this->compact($a);
+                    continue;
+                }
+                if ($a === null && $b !== null) {
+                    $old[$t][$pk] = $this->compact($b);
+                    $new[$t][$pk] = ['_dihapus' => true];
+                    continue;
+                }
+                foreach ($a as $col => $v) {
+                    if (in_array($col, self::IGNORE_COLS, true) || (string) ($b[$col] ?? '') === (string) $v) {
+                        continue;
+                    }
+                    $old[$t][$pk][$col] = $this->clip($b[$col] ?? null);
+                    $new[$t][$pk][$col] = $this->clip($v);
+                }
+            }
+        }
+        return [$old, $new];
+    }
+
+    // ===================== IMPORT (db SIG) =====================
+
+    private function handleImport(Request $request, Closure $next, string $name, array $meta)
+    {
+        $before = null;
+        $imps = $pos = [];
+        try {
+            [$imps, $pos] = $this->importSubjects($request);
+            $before = $this->importSnapshot($imps, $pos);
+        } catch (\Throwable $e) {
+            $imps = $pos = [];
+        }
+
+        $response = $next($request);
+
+        try {
+            if ($this->succeeded($response)) {
+                [$module, $action, $label] = $meta;
+                // draft baru: importpk dari respons
+                if (!$imps && $response instanceof JsonResponse) {
+                    $pk = (int) ($response->getData(true)['importpk'] ?? 0);
+                    if ($pk) {
+                        $imps = [$pk];
+                    }
+                }
+                // PO dari baris importdt sebelum aksi tetap dibandingkan walau baris importdt-nya sudah dihapus (cancel / hapus draft)
+                $beforePos = array_map('intval', array_column(array_values($before['importdt'] ?? []), 'popk'));
+                $after = $before !== null || $imps ? $this->importSnapshot($imps, array_merge($pos, $beforePos)) : null;
+                [$old, $new] = $after !== null ? $this->diff($before ?? array_map(fn() => [], $after), $after) : [[], []];
+                $input = $this->clean($request->except(['_token', '_method']));
+                if ($input) {
+                    $new['input'] = $input;
+                }
+                $message = $response instanceof JsonResponse ? ($response->getData(true)['message'] ?? null) : null;
+                if (is_string($message) && $message !== '') {
+                    $new['pesan'] = mb_substr($message, 0, 300);
+                }
+                // PO terkait (dari importdt sebelum / sesudah + popk langsung)
+                $popks = array_unique(array_merge($pos, array_column(array_merge(
+                    array_values($before['importdt'] ?? []), array_values($after['importdt'] ?? [])), 'popk')));
+                $ponos = $popks ? DB::connection(self::SIG)->table('po')->whereIn('popk', array_slice($popks, 0, 30))
+                    ->orderBy('pono')->pluck('pono')->filter()->unique()->values()->all() : [];
+                $desc = $label
+                    . ($imps ? ' #' . implode(', #', $imps) : '')
+                    . ($ponos ? ' · PO ' . implode(', ', array_slice($ponos, 0, 8)) . (count($ponos) > 8 ? ' (+' . (count($ponos) - 8) . ')' : '') : '');
+                [$type, $id] = $imps ? ['import', $imps[0]] : ($pos ? ['po_sig', $pos[0]] : [null, null]);
+                ActivityLogger::log($module, $action, $desc, $type, $id, $old ?: null, $new ?: null);
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('LogActivity gagal: ' . $e->getMessage());
+        }
+
+        return $response;
+    }
+
+    // shipment import (importpk) & PO (popk) yang disentuh request
+    private function importSubjects(Request $request): array
+    {
+        $route = $request->route();
+        $imps = array_filter([(int) ($route ? $route->parameter('importpk') : 0)]);
+        $dtpk = (int) ($route ? $route->parameter('importdtpk') : 0);
+        if ($dtpk) {
+            $pk = (int) DB::connection(self::SIG)->table('importdt')->where('importdtpk', $dtpk)->value('importpk');
+            if ($pk) {
+                $imps[] = $pk;
+            }
+        }
+        $pos = array_filter(array_map('intval', array_merge(
+            [$route ? $route->parameter('popk') : null],
+            (array) $request->input('popks', [])
+        )));
+        return [array_values(array_unique($imps)), array_slice(array_values(array_unique($pos)), 0, 30)];
+    }
+
+    // baris import, importdt & po (kolom status saja) sebelum / sesudah aksi
+    private function importSnapshot(array $imps, array $pos): array
+    {
+        $db = DB::connection(self::SIG);
+        $snap = ['import' => [], 'importdt' => [], 'po' => []];
+        if ($imps) {
+            foreach ($db->table('import')->whereIn('importpk', $imps)->get() as $r) {
+                $snap['import'][$r->importpk] = (array) $r;
+            }
+            foreach ($db->table('importdt')->whereIn('importpk', $imps)->limit(300)->get() as $r) {
+                $snap['importdt'][$r->importdtpk] = (array) $r;
+            }
+        }
+        $popks = array_unique(array_merge($pos, array_column($snap['importdt'], 'popk')));
+        if ($popks) {
+            foreach ($db->table('po')->whereIn('popk', array_slice($popks, 0, 60))->get(['popk', 'pono', 'stsimp', 'tpo2d']) as $r) {
+                $snap['po'][$r->popk] = (array) $r;
+            }
+        }
+        return $snap;
     }
 
     private function routeSubject(Request $request): array

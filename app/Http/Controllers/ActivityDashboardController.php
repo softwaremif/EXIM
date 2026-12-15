@@ -8,7 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Dashboard aktivitas user EXIM (khusus grup IT), mengikuti dashboard aktivitas Packing List.
+ * Dashboard aktivitas user EXIM: Export, Import & Security (khusus grup IT), mengikuti dashboard aktivitas Packing List.
  * Sumber: tabel exim.activity_logs (LogActivity / ActivityLogger). activity_logs.user_id = userpk (mysql_akses.user),
  * factory user dari kolom user.pos (1 = MIF 1, 2 = MIF 2, lainnya tanpa factory).
  * Log EXIM hanya mencatat aksi yang berhasil, jadi tidak ada "ditolak / error"; yang perlu perhatian = login gagal & pembatalan.
@@ -26,6 +26,12 @@ class ActivityDashboardController extends Controller
         'cont_load'  => ['Load / unload carton', 'Export', 'bi-box-seam'],
         'cont_swap'  => ['Ganti container', 'Export', 'bi-arrow-repeat'],
         'sp_cancel'  => ['Cancel shipment plan', 'Export', 'bi-x-circle'],
+        'imp_plan'   => ['Buat & simpan shipment plan', 'Import', 'bi-file-earmark-plus'],
+        'imp_edit'   => ['Edit & ubah status', 'Import', 'bi-pencil-square'],
+        'imp_mat'    => ['Material shipment', 'Import', 'bi-list-check'],
+        'imp_po'     => ['Notifikasi & sinkron PO', 'Import', 'bi-bell'],
+        'imp_dl'     => ['Download Excel', 'Import', 'bi-file-earmark-excel'],
+        'imp_cancel' => ['Cancel / hapus draft', 'Import', 'bi-x-circle'],
         'arrive'     => ['Catat jam tiba', 'Security Gate', 'bi-clock'],
         'inspect'    => ['Pemeriksaan (gate in)', 'Security Gate', 'bi-clipboard-check'],
         'gate_edit'  => ['Edit data container', 'Security Gate', 'bi-pencil-square'],
@@ -49,6 +55,12 @@ class ActivityDashboardController extends Controller
         WHEN module = 'container' AND action IN ('load', 'unload', 'unload_all') THEN 'cont_load'
         WHEN module = 'container' AND action = 'replace' THEN 'cont_swap'
         WHEN module = 'container' AND action = 'stuffing_time' THEN 'load'
+        WHEN module = 'import' AND action IN ('draft', 'confirm') THEN 'imp_plan'
+        WHEN module = 'import' AND action IN ('update', 'status') THEN 'imp_edit'
+        WHEN module = 'import' AND action IN ('material_add', 'material_qty', 'material_delete') THEN 'imp_mat'
+        WHEN module = 'import' AND action IN ('clear_notice', 'sync_status') THEN 'imp_po'
+        WHEN module = 'import' AND action = 'download' THEN 'imp_dl'
+        WHEN module = 'import' AND action IN ('cancel', 'delete_draft') THEN 'imp_cancel'
         WHEN module = 'security-gate' AND action = 'arrive' THEN 'arrive'
         WHEN module = 'security-gate' AND action IN ('draft', 'gate_in') THEN 'inspect'
         WHEN module = 'security-gate' AND action IN ('edit', 'media_delete') THEN 'gate_edit'
@@ -61,7 +73,7 @@ class ActivityDashboardController extends Controller
     END";
 
     /** perlu perhatian: login gagal & pembatalan / penghapusan */
-    const ATTENTION_ACTIONS = ['login_failed', 'cancel', 'cancel_truck', 'door_cancel', 'move_cancel', 'unload_all', 'media_delete', 'delete'];
+    const ATTENTION_ACTIONS = ['login_failed', 'cancel', 'cancel_truck', 'door_cancel', 'move_cancel', 'unload_all', 'media_delete', 'delete', 'delete_draft', 'material_delete'];
 
     public function __construct()
     {
@@ -202,12 +214,13 @@ class ActivityDashboardController extends Controller
             SUM(module = 'auth' AND action = 'login') AS logins,
             SUM(action = 'login_failed') AS login_failed,
             SUM((" . self::PROCESS_SQL . ") IN ('arrive','inspect','gate_edit','door','load','seal','out','move','gate_cancel')) AS security,
-            SUM((" . self::PROCESS_SQL . ") IN ('sp_save','sp_status','sp_merge','sp_doc','sp_cancel','po','cont_data','cont_load','cont_swap')) AS export
+            SUM((" . self::PROCESS_SQL . ") IN ('sp_save','sp_status','sp_merge','sp_doc','sp_cancel','po','cont_data','cont_load','cont_swap')) AS export,
+            SUM(module = 'import') AS import
         ")->first();
         $cur = $agg($base);
         $old = $agg($prev);
         $out = [];
-        foreach (['total', 'users', 'logins', 'login_failed', 'export', 'security'] as $k) {
+        foreach (['total', 'users', 'logins', 'login_failed', 'export', 'import', 'security'] as $k) {
             $out[$k] = ['value' => (int) ($cur->$k ?? 0), 'prev' => (int) ($old->$k ?? 0)];
         }
         return $out;
