@@ -19,6 +19,7 @@ use App\Http\Controllers\Security\GateDoorController;
 use App\Http\Controllers\Security\GateController;
 use App\Http\Controllers\Security\GateDocController;
 use App\Http\Controllers\ActivityLogController;
+use App\Http\Controllers\ActivityDashboardController;
 
 
 Route::get('/', [LoginController::class, 'index'])->name('login.index');
@@ -171,6 +172,9 @@ Route::middleware(['check'])->group(function () {
     Route::get('/activity-log/data', [ActivityLogController::class, 'data'])->name('activity-log.data');
     Route::get('/activity-log/{id}', [ActivityLogController::class, 'show'])->whereNumber('id')->name('activity-log.show');
     Route::delete('/activity-log/cleanup', [ActivityLogController::class, 'cleanup'])->name('activity-log.cleanup');
+    Route::get('/activity-log/dashboard', [ActivityDashboardController::class, 'index'])->name('activity-log.dashboard');
+    Route::get('/activity-log/dashboard/data', [ActivityDashboardController::class, 'data'])->name('activity-log.dashboard.data');
+    Route::get('/activity-log/dashboard/feed', [ActivityDashboardController::class, 'feed'])->name('activity-log.dashboard.feed');
 });
 //Tabel
 Route::get('tabel-gudang', [TabelController::class, 'ListGudang'])->name('list.tab-gudang');

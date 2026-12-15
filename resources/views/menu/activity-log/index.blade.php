@@ -6,6 +6,10 @@
 @section('css_custom')
     <style>
         .page-wrap { padding: 16px; }
+        .al-tabs { display: inline-flex; gap: 2px; border-bottom: 1px solid #e4e4e7; margin-bottom: 12px; }
+        .al-tabs a { padding: 6px 12px 8px; font-size: 13px; color: #71717a; text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+        .al-tabs a:hover { color: #18181b; }
+        .al-tabs a.active { color: #18181b; font-weight: 600; border-bottom-color: #18181b; }
 
         /* ===== kerangka tabel (sama dengan x-table-default Packing List) ===== */
         .easyui-dg-wrap .order-title { font-weight: 700; font-size: 18px; margin-bottom: 12px; }
@@ -97,6 +101,10 @@
 
 @section('content')
     <div class="page-wrap">
+        <nav class="al-tabs">
+            <a href="{{ route('activity-log.dashboard') }}">Dashboard aktivitas</a>
+            <a href="{{ route('activity-log.index') }}" class="active">Log lengkap</a>
+        </nav>
         @unless ($ready)
             <div class="alert alert-warning">Tabel <code>activity_logs</code> belum ada di database ini, jadi belum ada log yang bisa ditampilkan.</div>
         @else
