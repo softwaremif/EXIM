@@ -23,6 +23,7 @@ use Illuminate\Validation\ValidationException;
 class GateController extends Controller
 {
     const GUSER_SECURITY = 46;
+    const GUSER_IT = 34;   // IT boleh membuka Security Gate; akun IT bukan pos security, jadi tidak dibatasi MIF
     const CHUNK_SIZE = 2 * 1024 * 1024;      // potongan upload maks 2 MB (lebih kecil kalau batas PHP server lebih kecil, chunkSize())
     const MAX_FOTO_BYTES = 10 * 1024 * 1024;
     // video dikompres di perangkat; batas ini untuk file asli kalau perangkat tidak bisa mengompres
@@ -324,7 +325,7 @@ class GateController extends Controller
     public function __construct()
     {
         $this->middleware(function ($request, $next) {
-            abort_unless((int) Session::get('guserpk') === self::GUSER_SECURITY, 403, 'Menu ini khusus security.');
+            abort_unless(in_array((int) Session::get('guserpk'), [self::GUSER_SECURITY, self::GUSER_IT], true), 403, 'Menu ini khusus security.');
             return $next($request);
         });
     }

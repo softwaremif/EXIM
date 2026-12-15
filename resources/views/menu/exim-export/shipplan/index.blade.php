@@ -3405,7 +3405,7 @@
                                             <span class="sp-cell-mono sp-idship-main">${idShip}</span>
                                             ${truckBadge}
                                             ${
-                                                guserpk === 7
+                                                guserpk === 7 || guserpk === 34
                                                     ? `<span class="sp-idship-pic">
                                                                                         <i class="bi bi-person-fill"></i> ${pic}
                                                                                 </span>`

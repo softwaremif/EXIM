@@ -18,6 +18,7 @@ use App\Http\Controllers\Security\GateCalendarController;
 use App\Http\Controllers\Security\GateDoorController;
 use App\Http\Controllers\Security\GateController;
 use App\Http\Controllers\Security\GateDocController;
+use App\Http\Controllers\ActivityLogController;
 
 
 Route::get('/', [LoginController::class, 'index'])->name('login.index');
@@ -164,6 +165,12 @@ Route::middleware(['check'])->group(function () {
     Route::get('/security/gate/{contpk}/cartons/detail', [GateController::class, 'cartonDetail'])->name('security.gate.cartons.detail');
     Route::post('/security/gate/{contpk}/cartons', [GateController::class, 'checkCartons'])->name('security.gate.cartons.check');
     Route::post('/security/gate/{contpk}', [GateController::class, 'store'])->name('security.gate.store');
+
+    // activity log (khusus grup IT, guserpk 34; dicek di ActivityLogController)
+    Route::get('/activity-log', [ActivityLogController::class, 'index'])->name('activity-log.index');
+    Route::get('/activity-log/data', [ActivityLogController::class, 'data'])->name('activity-log.data');
+    Route::get('/activity-log/export', [ActivityLogController::class, 'export'])->name('activity-log.export');
+    Route::get('/activity-log/{id}', [ActivityLogController::class, 'show'])->whereNumber('id')->name('activity-log.show');
 });
 //Tabel
 Route::get('tabel-gudang', [TabelController::class, 'ListGudang'])->name('list.tab-gudang');

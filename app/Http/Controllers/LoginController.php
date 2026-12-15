@@ -55,7 +55,8 @@ class LoginController extends Controller
                 // if ($users->userpk == 18) {
                 //     $url = "packing";
                 // } else {
-                    if ($users->guserpk == 42 || $users->guserpk == 44 || $users->guserpk == 45) {
+                    // grup export & IT (34) langsung ke Shipment Plan
+                    if ($users->guserpk == 42 || $users->guserpk == 44 || $users->guserpk == 45 || $users->guserpk == 34) {
                         $url = "exim-export/shipplan/index";
                     } elseif ($users->guserpk == 46) {
                         $url = "security/gate";

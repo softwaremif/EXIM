@@ -16,8 +16,8 @@
         <div class="d-inline-flex d-inline-flex-custom align-self-center gap-2" style="padding-right: 20px;">
             <div class="p-0 d-inline-flex flex-wrap gap-1" style="margin-right: 180px;">
 
-                {{-- EXPORT: tampil untuk gruppk 21 dan 6 --}}
-                @if (in_array((int) Session::get('guserpk'), [42, 44, 45, 7]))
+                {{-- EXPORT: grup export 42 / 44 / 45, grup 7, dan IT (34, lihat saja untuk SP grup lain) --}}
+                @if (in_array((int) Session::get('guserpk'), [42, 44, 45, 7, 34]))
                     <div class="align-self-center">
                         <a href="{{ route('shipplan.index') }}" class="link"
                             style="border:none; font-weight:700; color:{{ request()->is('exim-export/shipplan/*') ? '#000000' : '' }};">
@@ -26,12 +26,32 @@
                     </div>
                 @endif
 
-                {{-- IMPORT: tampil untuk gruppk 22 dan 6 --}}
-                @if (in_array((int) Session::get('guserpk'), [43, 7]))
+                {{-- IMPORT: grup import 43, grup 7, dan IT (34) --}}
+                @if (in_array((int) Session::get('guserpk'), [43, 7, 34]))
                     <div class="align-self-center">
                         <a href="{{ route('exim.import.order') }}" class="link"
                             style="border:none; font-weight:700; color:{{ request()->routeIs('exim.import.*') ? '#000000' : '' }};">
                             Import
+                        </a>
+                    </div>
+                @endif
+
+                {{-- SECURITY GATE: IT (34) juga boleh membuka (grup security 46 langsung masuk ke sini saat login) --}}
+                @if ((int) Session::get('guserpk') === \App\Http\Controllers\Security\GateController::GUSER_IT)
+                    <div class="align-self-center">
+                        <a href="{{ route('security.gate.index') }}" class="link"
+                            style="border:none; font-weight:700; color:{{ request()->routeIs('security.gate.*') ? '#000000' : '' }};">
+                            Security
+                        </a>
+                    </div>
+                @endif
+
+                {{-- ACTIVITY LOG: khusus grup IT (guserpk 34, lihat ActivityLogController::GUSER_IT) --}}
+                @if (\App\Http\Controllers\ActivityLogController::allowed())
+                    <div class="align-self-center">
+                        <a href="{{ route('activity-log.index') }}" class="link"
+                            style="border:none; font-weight:700; color:{{ request()->routeIs('activity-log.*') ? '#000000' : '' }};">
+                            Activity Log
                         </a>
                     </div>
                 @endif

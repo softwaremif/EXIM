@@ -38,6 +38,7 @@ class Kernel extends HttpKernel
             \App\Http\Middleware\VerifyCsrfToken::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
             \App\Http\Middleware\PushRealtime::class,
+            \App\Http\Middleware\LogActivity::class,   // activity log proses Export & Security (exim.activity_logs)
         ],
 
         'api' => [
@@ -45,6 +46,7 @@ class Kernel extends HttpKernel
             'throttle:99999',
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
             \App\Http\Middleware\PushRealtime::class,
+            \App\Http\Middleware\LogActivity::class,   // api: hanya mulai / selesai stuffing dari Packing (tanpa user)
         ],
     ];
 
