@@ -158,19 +158,12 @@
     .ck-size i { font-style: normal; color: var(--ink-muted); }
     .ck-size.is-miss { border-color: var(--signal); background: var(--signal-soft); }
     .ck-miss { color: var(--signal-ink); font-weight: 700; }
-    .ck-qr { display: flex; justify-content: center; padding: var(--space-3); background: #fff; border-radius: var(--radius-md); border: 1px solid var(--line); }
-    .ck-qr img, .ck-qr canvas { width: 240px; height: 240px; image-rendering: pixelated; }
-    .ck-qr-url { font: 400 12px/17px var(--font-mono); color: var(--ink-muted); overflow-wrap: anywhere; margin: 0; text-align: center; }
 </style>
 
 @php
     // truk LCL dipakai beberapa SP: centang carton per SP ($s->ck = SP yang dipilih, ?sp=contpk)
     $ck = $s->ck ?? $s;
     $ckSps = ($s->members ?? collect())->count() > 1 ? $s->members : collect();
-    // QR untuk tim stuffing (sistem Packing List): container tiba & belum keluar -> scan -> langsung ke container ini.
-    $stuffQrUrl = !$s->departed_at && $ck->exportpk
-        ? rtrim((string) config('services.packing.url'), '/') . '/shipment/scanner?exportpk=' . $ck->exportpk . '&cont=' . $ck->contpk
-        : null;
 @endphp
 {{-- $panel: tab halaman detail tempat ringkasan ini tampil; modal di bawah sengaja di luar tab supaya tetap bisa dibuka (scan stuffing) --}}
 <section class="sg-section" id="ckSection" @isset($panel) data-panel="{{ $panel }}" role="tabpanel" @endisset data-url="{{ route('security.gate.cartons', $ck->contpk) }}{{ !empty($editMode) ? '?edit=1' : '' }}" data-edit="{{ !empty($editMode) ? 1 : 0 }}"
@@ -188,9 +181,6 @@
     @endif
     <div class="sg-section__head">
         <h2 class="sg-section__title">Centang carton{{ $ckSps->isNotEmpty() ? ' · ' . $ck->idship : '' }}</h2>
-        @if ($stuffQrUrl)
-            <button type="button" class="sg-btn sg-btn--ghost sg-btn--sm" id="ckQrOpen" title="QR untuk tim stuffing: scan dari sistem stuffing untuk langsung membuka container ini">@include('menu.exim-export.security.partials.icon', ['name' => 'qr']) QR stuffing</button>
-        @endif
         <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" id="ckReload" aria-label="Muat ulang">@include('menu.exim-export.security.partials.icon', ['name' => 'refresh'])</button>
     </div>
     <div class="ck-card">
@@ -296,23 +286,6 @@
     </div>
 </div>
 
-@if ($stuffQrUrl)
-    {{-- QR container untuk tim stuffing --}}
-    <div class="ck-sheet" id="ckQrSheet" role="dialog" aria-modal="true" aria-labelledby="ckQrTitle" hidden
-        data-qr="{{ $stuffQrUrl }}" data-lib="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js">
-        <div class="ck-sheet__panel">
-            <div class="ck-sheet__head">
-                <h3 class="ck-sheet__title" id="ckQrTitle">{{ $s->ident ?: '-' }}<small>QR stuffing · {{ $ck->idship }}</small></h3>
-                <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" data-qr-close aria-label="Tutup">@include('menu.exim-export.security.partials.icon', ['name' => 'close'])</button>
-            </div>
-            <div class="ck-qr" id="ckQrBox"></div>
-            <p class="ck-line__sub" style="margin:0;text-align:center">Tim stuffing scan QR ini dari <b>Packing List › Shipment</b> (kotak scan / scanner HP) atau kamera HP yang sudah login Packing List -- langsung membuka shipment & container ini.</p>
-            <p class="ck-qr-url">{{ $stuffQrUrl }}</p>
-            <button type="button" class="sg-btn sg-btn--lg sg-btn--block" id="ckQrPrint">Print QR</button>
-        </div>
-    </div>
-@endif
-
 <script>
 (function () {
     const sec = document.getElementById('ckSection');
@@ -352,8 +325,7 @@
     // centang milik akun pos security lain (cekby, data.me = akun yang login): hanya bisa dilihat, tidak bisa dibatalkan
     const foreign = c => !!c && c.state === 'checked' && !!c.cekby && !!data.me && String(c.cekby).toLowerCase() !== String(data.me).toLowerCase();
     const pickable = c => !!c && !data.locked && (c.state === 'scanned' || c.state === 'checked') && !foreign(c);
-    const qrSheet = document.getElementById('ckQrSheet');
-    const lockBody = () => document.body.classList.toggle('sg-noscroll', !modal.hidden || !detail.hidden || (qrSheet && !qrSheet.hidden));
+    const lockBody = () => document.body.classList.toggle('sg-noscroll', !modal.hidden || !detail.hidden);
 
     // ---------- konfirmasi (Promise<boolean>): dialog global Security Gate (sgConfirm di index.blade.php) ----------
     // msg berisi HTML yang sudah di-escape (esc) untuk menebalkan jumlah / no. carton
@@ -714,57 +686,6 @@
         scanQueue.push(code);
         drainScans();
     };
-
-    // ---------- QR stuffing (container tiba & belum keluar) ----------
-    if (qrSheet) {
-        let qrLib = null;
-        const loadQrLib = () => window.QRCode ? Promise.resolve() : (qrLib = qrLib || new Promise((resolve, reject) => {
-            const tag = document.createElement('script');
-            tag.src = qrSheet.dataset.lib;
-            tag.onload = resolve;
-            tag.onerror = () => { qrLib = null; tag.remove(); reject(new Error('Pembuat QR gagal dimuat. Periksa sinyal lalu coba lagi.')); };
-            document.head.appendChild(tag);
-        }));
-        const closeQr = () => { qrSheet.hidden = true; lockBody(); };
-        $('ckQrOpen').addEventListener('click', async () => {
-            qrSheet.hidden = false;
-            lockBody();
-            const box = $('ckQrBox');
-            if (box.childElementCount) return;
-            box.textContent = 'Membuat QR...';
-            try {
-                await loadQrLib();
-                box.textContent = '';
-                new window.QRCode(box, { text: qrSheet.dataset.qr, width: 480, height: 480, correctLevel: window.QRCode.CorrectLevel.M });
-            } catch (e) {
-                box.textContent = e.message;
-            }
-        });
-        qrSheet.querySelector('[data-qr-close]').addEventListener('click', closeQr);
-        qrSheet.addEventListener('click', e => { if (e.target === qrSheet) closeQr(); });
-        document.addEventListener('keydown', e => { if (e.key === 'Escape' && !qrSheet.hidden) closeQr(); });
-        $('ckQrPrint').addEventListener('click', () => {
-            const c = $('ckQrBox').querySelector('canvas');
-            const src = c ? c.toDataURL('image/png') : $('ckQrBox').querySelector('img')?.src;
-            if (!src) return;
-            // dicetak lewat iframe tersembunyi: aplikasi layar penuh tidak pindah ke tab / jendela Chrome baru
-            const title = $('ckQrTitle').firstChild.textContent.trim();
-            document.getElementById('ckQrPrintFrame')?.remove();
-            const frame = document.createElement('iframe');
-            frame.id = 'ckQrPrintFrame';
-            frame.setAttribute('aria-hidden', 'true');
-            frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
-            frame.srcdoc = `<!doctype html><html><head><title>QR stuffing ${esc(title)}</title><style>body{font-family:system-ui,sans-serif;text-align:center;padding:24px}
-                h1{font:700 30px ui-monospace,monospace;margin:0 0 4px}p{margin:4px 0;color:#52525b}img{width:300px;height:300px;margin:16px 0;image-rendering:pixelated}</style></head>
-                <body><h1>${esc(title)}</h1><p>${esc($('ckQrTitle').querySelector('small').textContent)}</p><img src="${src}" alt="QR">
-                <p><b>Scan dari sistem stuffing</b> (Packing List › Shipment)</p></body></html>`;
-            frame.onload = () => {
-                frame.contentWindow.focus();
-                frame.contentWindow.print();
-            };
-            document.body.appendChild(frame);
-        });
-    }
 
     // ---------- event ----------
     $('ckOpen').addEventListener('click', () => openModal());

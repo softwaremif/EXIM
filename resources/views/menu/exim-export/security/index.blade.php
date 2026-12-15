@@ -75,7 +75,7 @@
         @endif
         {{-- tes koneksi perangkat ke server: upload lambat karena WiFi atau server (dialog #netTest); disembunyikan sementara --}}
         <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" id="btnNetTest" hidden aria-label="Tes koneksi ke server" title="Tes koneksi">@include('menu.exim-export.security.partials.icon', ['name' => 'wifi'])</button>
-        {{-- scan QR container stuffing di header: disembunyikan sementara (tombol Scan di daftar tetap ada) --}}
+        {{-- scan QR container stuffing: tombol disembunyikan (tombol Scan di daftar sudah dihapus); scanner barcode HID tetap jalan --}}
         <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" data-stf-open hidden aria-label="Scan QR container stuffing" title="Scan stuffing">@include('menu.exim-export.security.partials.icon', ['name' => 'qr'])</button>
         {{-- salinan foto / video yang diunggah ikut diunduh ke folder Download perangkat (saveMediaCopy di bawah) --}}
         <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" id="btnMediaCopy" aria-pressed="true" aria-label="Matikan simpan foto ke perangkat" title="Simpan foto ke perangkat: nyala">
@@ -140,7 +140,6 @@
                             <input type="search" name="q" value="{{ $q }}" placeholder="Cari no. container / pelat / shipment" aria-label="Cari container">
                         </label>
                     </form>
-                    <button type="button" class="sg-btn sg-btn--primary" data-stf-open title="Scan QR container dari sistem stuffing">@include('menu.exim-export.security.partials.icon', ['name' => 'qr']) Scan</button>
                 </div>
 
                 {{-- filter Waktu (status kedatangan) & Lokasi (cont.mif_tiba, gabungan tampil di MIF 1 & MIF 2; tersimpan di session) --}}
@@ -2669,7 +2668,7 @@
     // truk sudah keluar: hanya foto & video, isian tab Muat, centang carton (termasuk jendela daftar / detail / QR-nya)
     // dan petugas security gate out yang bisa diubah, isian lain terkunci (server hanya menyimpan itu)
     if (form.dataset.mediaOnly === '1') {
-        const keep = el => el.closest('[data-upload], [data-sim-open], [data-out-media], .sg-sim__upload, #contThumbs, .sg-panel__nav, #ckSection, #ckModal, #ckDetail, #ckQrSheet, [data-door], [data-field="gate_port_at"], #panel-load, [data-field="gate_out_guards"]');
+        const keep = el => el.closest('[data-upload], [data-sim-open], [data-out-media], .sg-sim__upload, #contThumbs, .sg-panel__nav, #ckSection, #ckModal, #ckDetail, [data-door], [data-field="gate_port_at"], #panel-load, [data-field="gate_out_guards"]');
         form.querySelectorAll('input, select, textarea, button').forEach(el => { if (!keep(el)) el.disabled = true; });
         form.classList.add('is-media-only');
     }
