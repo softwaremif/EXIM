@@ -50,7 +50,7 @@ class ActivityDashboardController extends Controller
         WHEN module = 'shipplan' AND action IN ('publish', 'lock', 'complete', 'uncomplete') THEN 'sp_status'
         WHEN module = 'shipplan' AND action IN ('merge', 'trip_save', 'trip_release') THEN 'sp_merge'
         WHEN module = 'shipplan' AND action IN ('set_invoice', 'set_peb', 'sync_buyer') THEN 'sp_doc'
-        WHEN module = 'shipplan' AND action = 'cancel' THEN 'sp_cancel'
+        WHEN module = 'shipplan' AND action IN ('cancel', 'cancel_move') THEN 'sp_cancel'
         WHEN module = 'po' THEN 'po'
         WHEN module = 'container' AND action = 'save' THEN 'cont_data'
         WHEN module = 'container' AND action IN ('load', 'unload', 'unload_all') THEN 'cont_load'

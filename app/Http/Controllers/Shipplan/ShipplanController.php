@@ -14,6 +14,7 @@ use App\Models\Exportdt;
 use App\Services\ContCancel;
 use App\Services\LclTrip;
 use App\Services\ShipplanAccess;
+use App\Services\TruckArrival;
 use App\Services\StuffingProgress;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -597,13 +598,73 @@ class ShipplanController extends Controller
         }
     }
 
+    // peringatan truk / container yang sudah datang (modalTruckArrived)
+    /**
+     * Truk / container yang sudah datang tapi belum punya SP pengganti yang bisa dipilih (pelat / no. container & ECA sama,
+     * SP grup sendiri, belum terkunci). Selama masih ada, SP belum boleh di-cancel. Truk gabungan tidak dihitung
+     * (tetap dipakai SP lain). Hasil: [contpk => ident].
+     */
+    private function truckWithoutTarget($arrived, array $targets): array
+    {
+        $out = [];
+        foreach ($arrived as $c) {
+            if (TruckArrival::sharedWith($c)->isNotEmpty()) {
+                continue;
+            }
+            $key = TruckArrival::key($c);
+            $ok = collect($targets)->contains(fn($t) => $key && $t['key'] === $key && $t['can_edit'] && !$t['locked']);
+            if (!$ok) {
+                $out[(int) $c->contpk] = TruckArrival::ident($c) ?: '#' . $c->contpk;
+            }
+        }
+        return $out;
+    }
+
+    private function truckWithoutTargetMessage($exportRow, array $idents): string
+    {
+        $eca = !empty($exportRow->contdate) ? Carbon::parse($exportRow->contdate)->format('d/m/Y') : '-';
+        return TruckArrival::idship($exportRow->exportpk) . ' belum bisa di-cancel: truk / container ' . implode(', ', $idents)
+            . " sudah datang dan belum ada shipment plan pengganti dengan nomor & ECA {$eca} yang sama. Buat dulu SP penggantinya, lalu cancel lagi.";
+    }
+
+    private function truckArrivedPayload($exportRow, $arrived): array
+    {
+        $idship = TruckArrival::idship($exportRow->exportpk);
+        $targets = TruckArrival::targets($exportRow, $arrived);
+        $blocked = $this->truckWithoutTarget($arrived, $targets);
+        return [
+            // truk tanpa SP pengganti: cancel ditahan (tombol nonaktif)
+            'blocked'         => array_map('intval', array_keys($blocked)),
+            'blocked_message' => $blocked ? $this->truckWithoutTargetMessage($exportRow, $blocked) : null,
+            'code'    => 'truck_arrived',
+            'message' => "Truk / container {$idship} sudah datang dan diperiksa Security.",
+            'idship'  => $idship,
+            'buyer'   => trim((string) ($exportRow->buyer ?? '')),
+            'eca'     => !empty($exportRow->contdate) ? Carbon::parse($exportRow->contdate)->format('d/m/Y') : '-',
+            'trucks'  => $arrived->map(fn($c) => TruckArrival::info($c))->values(),
+            'targets' => $targets,
+        ];
+    }
+
+    // GET /removeList/check?exportpk= : dicek saat tombol Cancel ditekan, sebelum konfirmasi (tidak mengubah data)
+    public function cancelCheck(Request $request)
+    {
+        $v = $request->validate(['exportpk' => 'required|integer|exists:export,exportpk']);
+        $exportRow = DB::table('export')->where('exportpk', $v['exportpk'])->first();
+        $arrived = TruckArrival::arrived((int) $v['exportpk']);
+        return response()->json($arrived->isEmpty() ? ['arrived' => false] : ['arrived' => true] + $this->truckArrivedPayload($exportRow, $arrived));
+    }
+
     public function removeList(Request $request)
     {
         $validated = $request->validate([
-            'exportpk' => 'required|integer|exists:export,exportpk',
+            'exportpk'     => 'required|integer|exists:export,exportpk',
+            // truk sudah datang: move = pindahkan data kedatangan ke SP pengganti (moves: {contpk lama: contpk tujuan}),
+            // wajib untuk truk yang bukan truk gabungan; keep = hanya bila semua truk gabungan (tetap dipakai SP lain)
+            'truck_action' => 'nullable|in:move,keep',
+            'moves'        => 'nullable|array',
+            'moves.*'      => 'nullable|integer',
         ]);
-
-        // dd($validated['exportpk']);
 
         // kalau masih ada carton yang di-load di container, tidak boleh cancel (sama seperti deletePo)
         $loaded = DB::connection('mysql_andon')->table('pack')
@@ -623,6 +684,57 @@ class ShipplanController extends Controller
                 'message' => "Masih ada {$loaded->sum()} carton yang sudah di-load di container ({$names}). "
                     . 'Unload dulu carton dari container, baru shipment bisa di-cancel.'
             ], 422);
+        }
+
+        // truk / container sudah datang & diperiksa Security: peringatan dulu, EXIM memilih pindahkan datanya atau tidak
+        $exportRow = DB::table('export')->where('exportpk', $validated['exportpk'])->first();
+        $arrived = TruckArrival::arrived((int) $validated['exportpk']);
+        $action = $validated['truck_action'] ?? null;
+        $moves = [];
+        if ($arrived->isNotEmpty()) {
+            if (!$action) {
+                return response()->json($this->truckArrivedPayload($exportRow, $arrived), 409);
+            }
+            // belum ada SP pengganti untuk truk yang sudah datang: belum boleh cancel
+            $targetList = TruckArrival::targets($exportRow, $arrived);
+            $blocked = $this->truckWithoutTarget($arrived, $targetList);
+            if ($blocked) {
+                return response()->json(['message' => $this->truckWithoutTargetMessage($exportRow, $blocked)], 422);
+            }
+            // data kedatangan wajib dipindah ke SP pengganti (truk gabungan tidak: tetap dipakai SP lain)
+            $fromPks = $arrived->filter(fn($c) => TruckArrival::sharedWith($c)->isEmpty())->pluck('contpk')->map(fn($x) => (int) $x)->all();
+            if ($fromPks && $action !== 'move') {
+                return response()->json(['message' => 'Pilih SP pengganti untuk truk / container yang sudah datang, data kedatangannya wajib dipindah.'], 422);
+            }
+            if ($action === 'move' && $fromPks) {
+                $targets = collect($targetList)->keyBy('contpk');
+                foreach ((array) ($validated['moves'] ?? []) as $from => $to) {
+                    if (!$to) {
+                        continue;
+                    }
+                    $from = (int) $from;
+                    $to = (int) $to;
+                    $t = $targets->get($to);
+                    if (!in_array($from, $fromPks, true) || !$t) {
+                        return response()->json(['message' => 'Truk / container tujuan tidak valid. Tutup lalu buka lagi pilihan cancel.'], 422);
+                    }
+                    if (!$t['can_edit']) {
+                        return response()->json(['message' => "{$t['idship']} bukan shipment plan grup Anda, data tidak bisa dipindah ke sana."], 403);
+                    }
+                    if ($t['locked']) {
+                        return response()->json(['message' => "{$t['idship']} sudah dikunci (Set Complete), data tidak bisa dipindah ke sana."], 422);
+                    }
+                    if (in_array($to, $moves, true)) {
+                        return response()->json(['message' => 'Satu truk / container tujuan hanya bisa menerima satu data kedatangan.'], 422);
+                    }
+                    $moves[$from] = $to;
+                }
+                $unmapped = array_diff($fromPks, array_keys($moves));
+                if ($unmapped) {
+                    $names = $arrived->whereIn('contpk', $unmapped)->map(fn($c) => TruckArrival::ident($c) ?: '#' . $c->contpk)->implode(', ');
+                    return response()->json(['message' => "Pilih SP pengganti untuk {$names}, data kedatangannya wajib dipindah."], 422);
+                }
+            }
         }
 
         DB::beginTransaction();
@@ -662,9 +774,29 @@ class ShipplanController extends Controller
                 'stscancel'      => 1,
             ]);
 
+            // truk gabungan: tetap dipakai SP lain (induk pindah ke SP itu bila perlu)
+            $moved = [];
+            foreach ($arrived as $c) {
+                if (($txt = TruckArrival::handOver((int) $c->contpk)) !== '') {
+                    $moved[] = $txt;
+                }
+            }
+            // data kedatangan & pemeriksaan Security pindah ke truk / container pilihan EXIM
+            foreach ($moves as $from => $to) {
+                $toSp = TruckArrival::idship(DB::table('cont')->where('contpk', $to)->value('exportpk'));
+                $moved[] = TruckArrival::move((int) $from, (int) $to, $toSp);
+            }
+
             DB::commit();
 
-            return response()->json(['message' => 'Shipment berhasil di-cancel.']);
+            $msg = 'Shipment berhasil di-cancel.';
+            if ($moved) {
+                $msg .= ' Data kedatangan & pemeriksaan dipindah: ' . implode('; ', $moved) . '.';
+            }
+            if ($arrived->count() > count($moved)) {
+                $msg .= ' Data kedatangan truk tidak dipindah (truk tidak tampil lagi di Security).';
+            }
+            return response()->json(['message' => $msg]);
         } catch (\Throwable $e) {
             DB::rollBack();
             report($e);

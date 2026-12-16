@@ -243,6 +243,8 @@ Route::post('cancelinvs', [InvoiceController::class, 'cancelinvs'])->name('cance
     Route::get('/getListExport', [ShipplanController::class, 'getListExport'])->name('shipplan.getListExport');
     Route::get('/getListExportGrouped', [ShipplanController::class, 'getListExportGrouped'])->name('shipplan.getListExportGrouped');
     Route::post('/removeList', [ShipplanController::class, 'removeList'])->middleware('shipplan.owner')->name('shipplan.removeList');
+    // cek truk sudah datang sebelum konfirmasi cancel (modalTruckArrived)
+    Route::get('/removeList/check', [ShipplanController::class, 'cancelCheck'])->middleware('shipplan.owner')->name('shipplan.removeList.check');
     Route::post('/exim-export/set_shipplan', [ShipplanController::class, 'set_shipplan'])->name('set_shipplan');
     Route::post('/exim-export/set_invs', [ShipplanController::class, 'set_invs'])->middleware('shipplan.owner')->name('set_invs');
     Route::post('/exim-export/set_peb', [ShipplanController::class, 'set_peb'])->middleware('shipplan.owner')->name('set_peb');

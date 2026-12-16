@@ -24,7 +24,7 @@ class ActivityLogController extends Controller
         'security-gate' => 'Security Gate', 'import' => 'Import', 'auth' => 'Login / logout', 'activity-log' => 'Activity log',
     ];
     const ACTIONS = [
-        'create' => 'Buat', 'update' => 'Ubah', 'save' => 'Simpan', 'delete' => 'Hapus', 'cancel' => 'Batal',
+        'create' => 'Buat', 'update' => 'Ubah', 'save' => 'Simpan', 'delete' => 'Hapus', 'cancel' => 'Batal', 'cancel_move' => 'Cancel + pindah truk',
         'login' => 'Login', 'login_failed' => 'Login gagal', 'logout' => 'Logout', 'edit' => 'Edit',
         'publish' => 'Publish', 'lock' => 'Lock', 'complete' => 'Complete', 'uncomplete' => 'Uncomplete', 'merge' => 'Gabung PO',
         'trip_save' => 'Gabung SP', 'trip_release' => 'Lepas SP', 'sync_buyer' => 'Sinkron buyer', 'set_invoice' => 'Invoice',

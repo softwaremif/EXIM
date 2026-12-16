@@ -209,6 +209,11 @@ class LogActivity
             [$route ? $route->parameter('contpk') : null, $request->input('contpk')],
             (array) $request->input('contpks', [])
         ))));
+        // cancel SP + pindah data kedatangan: truk lama & tujuan ikut dicatat (nilai lama -> baru)
+        if ($request->routeIs('shipplan.removeList') && $request->input('truck_action') === 'move') {
+            $moves = array_filter((array) $request->input('moves', []));
+            $conts = array_values(array_unique(array_merge($conts, array_map('intval', array_keys($moves)), array_map('intval', array_values($moves)))));
+        }
         return [array_slice($exps, 0, 30), array_slice($conts, 0, 30)];
     }
 
@@ -242,6 +247,12 @@ class LogActivity
             if ($pk) {
                 $exps = [$pk];
             }
+        }
+        if ($name === 'shipplan.removeList' && $request->input('truck_action') === 'move') {
+            $action = 'cancel_move';
+            $label = 'Cancel shipment plan, data kedatangan truk dipindah';
+        } elseif ($name === 'shipplan.removeList' && $request->input('truck_action') === 'keep') {
+            $label = 'Cancel shipment plan (truk sudah datang, data tidak dipindah)';
         }
         if ($name === 'set_shipplan') {
             $action = $request->filled('exportpk') ? 'update' : 'create';
@@ -280,6 +291,10 @@ class LogActivity
         // atur pintu (tambah / hapus / ganti nama): pesan server sudah menyebut pintu & MIF
         if (in_array($name, ['security.gate.dock.add', 'security.gate.dock.remove', 'security.gate.dock.name'], true) && is_string($message) && $message !== '') {
             $desc = $label . ': ' . $message;
+        }
+        if ($name === 'shipplan.removeList' && is_string($message) && preg_match('/dipindah: (.*?)\.(?: Data kedatangan truk tidak dipindah.*)?$/u', $message, $mm)) {
+            $action = 'cancel_move';
+            $desc = 'Cancel shipment plan ' . ($exps ? 'SP' . str_pad($exps[0], 4, '0', STR_PAD_LEFT) : '') . ', data kedatangan dipindah: ' . $mm[1];
         }
 
         [$subjectType, $subjectId] = $conts ? ['cont', $conts[0]] : ($exps ? ['export', $exps[0]] : $this->routeSubject($request));

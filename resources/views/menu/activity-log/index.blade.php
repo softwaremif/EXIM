@@ -259,7 +259,7 @@
                 'set_invoice', 'set_peb', 'lock', 'status', 'material_qty', 'clear_notice', 'sync_status'],
             red: ['delete', 'cancel', 'cancel_truck', 'login_failed', 'media_delete', 'unload', 'unload_all', 'door_cancel', 'move_cancel',
                 'trip_release', 'uncomplete', 'door_remove', 'delete_draft', 'material_delete'],
-            purple: ['move', 'replace', 'gate_out', 'door_out'],
+            purple: ['move', 'replace', 'gate_out', 'door_out', 'cancel_move'],
             amber: ['upload', 'upload_chunk', 'ocr_sim', 'net_test', 'net_test_result', 'download'],
         };
         const actColor = a => Object.keys(ACT_COLOR).find(k => ACT_COLOR[k].includes(a)) || '';

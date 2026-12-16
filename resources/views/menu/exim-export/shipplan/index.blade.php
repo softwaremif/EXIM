@@ -4728,7 +4728,21 @@
         const confirmModal = new bootstrap.Modal(confirmModalEl);
         const crConfirmBtn = document.getElementById('crConfirmBtn');
 
-        function removeListShipplan(exportpk) {
+        async function removeListShipplan(exportpk) {
+            // truk / container sudah datang & diperiksa Security: langsung modal peringatan truk (modalTruckArrived)
+            try {
+                const res = await fetch("{{ route('shipplan.removeList.check') }}?exportpk=" + encodeURIComponent(exportpk), {
+                    headers: { 'Accept': 'application/json' }, cache: 'no-store',
+                });
+                const result = res.ok ? await res.json() : null;
+                if (result && result.arrived) {
+                    openTruckArrivedModal(exportpk, result);
+                    return;
+                }
+            } catch (e) {
+                // gagal cek: lanjut konfirmasi biasa, server tetap menahan cancel bila truk sudah datang
+            }
+
             // tampilkan modal konfirmasi, isi info carton yang mau dihapus
             confirmModal.show();
 
@@ -4739,43 +4753,58 @@
             };
         }
 
-        function doRemoveList(exportpk) {
+        // extra: pilihan truk yang sudah datang (modalTruckArrived): {truck_action: 'move'|'keep', moves: {contpk lama: contpk tujuan}}
+        // hasil: true = SP ter-cancel
+        async function doRemoveList(exportpk, extra) {
             const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
 
             crConfirmBtn.disabled = true;
             const originalHtml = crConfirmBtn.innerHTML;
             crConfirmBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Memproses...';
+            const restore = () => {
+                crConfirmBtn.disabled = false;
+                crConfirmBtn.innerHTML = originalHtml;
+            };
 
-            fetch("{{ route('shipplan.removeList') }}", {
+            try {
+                const res = await fetch("{{ route('shipplan.removeList') }}", {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                         'X-CSRF-TOKEN': csrfToken,
                         'Accept': 'application/json',
                     },
-                    body: JSON.stringify({
-                        exportpk
-                    }),
-                })
-                .then(async res => {
-                    const text = await res.text();
-                    let result;
-                    try {
-                        result = JSON.parse(text);
-                    } catch {
-                        throw new Error('Server mengembalikan respons tidak valid (status ' + res.status + ')');
-                    }
-                    if (!res.ok) throw new Error(result.message || 'Gagal mengeluarkan carton.');
-
-                    document.getElementById('ldToastMessage').textContent = result.message;
-                    bsToast.show();
-                    $('#dgShipmentPlan').datagrid('reload');
-                })
-                .catch(err => {
-                    showToast(err.message, 'error');
-                    crConfirmBtn.disabled = false;
-                    crConfirmBtn.innerHTML = originalHtml;
+                    body: JSON.stringify(Object.assign({ exportpk }, extra || {})),
                 });
+                const text = await res.text();
+                let result;
+                try {
+                    result = JSON.parse(text);
+                } catch {
+                    throw new Error('Server mengembalikan respons tidak valid (status ' + res.status + ')');
+                }
+                // truk / container sudah datang & diperiksa Security: EXIM memilih pindahkan datanya atau tidak
+                if (res.status === 409 && result.code === 'truck_arrived') {
+                    restore();
+                    openTruckArrivedModal(exportpk, result);
+                    return false;
+                }
+                if (!res.ok) {
+                    const firstErr = result.errors ? Object.values(result.errors)[0] : null;
+                    throw new Error((Array.isArray(firstErr) ? firstErr[0] : null) || result.message || 'Gagal cancel shipment.');
+                }
+
+                document.getElementById('ldToastMessage').textContent = result.message;
+                bsToast.show();
+                $('#dgShipmentPlan').datagrid('reload');
+                restore();
+                return true;
+            } catch (err) {
+                restore();
+                if (typeof showToast === 'function') showToast(err.message, 'error');
+                else $.messager.alert('Gagal cancel', err.message, 'error');
+                return false;
+            }
         }
         //end hapus list
 
@@ -8330,6 +8359,7 @@
 
 
     @include('menu.exim-export.shipplan.modal.modalPackingPlan')
+    @include('menu.exim-export.shipplan.modal.modalTruckArrived')
     @include('menu.exim-export.shipplan.modal.modalContainer')
     @include('menu.exim-export.shipplan.modal.modalPackingListPdf')
 @endsection
