@@ -35,6 +35,15 @@
         font-size: 13px;
     }
 
+    /* tombol rentang Ex Factory (daterangepicker, sama dengan halaman Log Activity) */
+    .easyui-dg-wrap .exf-range-btn {
+        display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px;
+        border: 1px solid #e5e7eb; background: #fff; color: #374151; font-size: 12px; font-weight: 600; cursor: pointer;
+        transition: .2s; user-select: none; white-space: nowrap;
+    }
+    .easyui-dg-wrap .exf-range-btn:hover { background: #f9fafb; border-color: #cbd5e1; color: #0f172a; }
+    .easyui-dg-wrap .exf-range-btn.is-set { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+
     .easyui-dg-wrap .active-filters-bar {
         display: none;
         align-items: center;
@@ -461,8 +470,41 @@
                         }
                     });
 
-                    // Rentang tanggal: batasi "dari" <= "sampai" via min/max.
-                    $filterBar.find('[data-dg-filter-type="date"]').on('change', syncDateRange);
+                    // Rentang tanggal Ex Factory: daterangepicker (moment) -> hidden {name}_from / {name}_to (Y-m-d)
+                    var $exfBtn = $filterBar.find('[data-dg-exf-range]');
+                    if ($exfBtn.length && $.fn.daterangepicker && global.moment) {
+                        var m = global.moment;
+                        $exfBtn.daterangepicker({
+                            autoUpdateInput: false,
+                            showDropdowns: true,
+                            opens: 'left',
+                            locale: {
+                                format: 'YYYY-MM-DD', applyLabel: 'Terapkan', cancelLabel: 'Hapus', customRangeLabel: 'Custom',
+                                daysOfWeek: ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'],
+                                monthNames: ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'],
+                                firstDay: 1
+                            },
+                            ranges: {
+                                'Hari Ini': [m(), m()],
+                                'Minggu Ini': [m().startOf('isoWeek'), m().endOf('isoWeek')],
+                                '7 Hari Ke Depan': [m(), m().add(6, 'days')],
+                                '30 Hari Ke Depan': [m(), m().add(29, 'days')],
+                                'Bulan Ini': [m().startOf('month'), m().endOf('month')],
+                                'Bulan Depan': [m().add(1, 'month').startOf('month'), m().add(1, 'month').endOf('month')],
+                                'Bulan Lalu': [m().subtract(1, 'month').startOf('month'), m().subtract(1, 'month').endOf('month')]
+                            }
+                        });
+                        $exfBtn.on('apply.daterangepicker', function (ev, picker) {
+                            $filterBar.find('[data-dg-range-role="from"]').val(picker.startDate.format('YYYY-MM-DD'));
+                            $filterBar.find('[data-dg-range-role="to"]').val(picker.endDate.format('YYYY-MM-DD'));
+                            syncDateRange();
+                            loadData(1);
+                        }).on('cancel.daterangepicker', function () {
+                            $filterBar.find('[data-dg-range-role]').val('');
+                            syncDateRange();
+                            loadData(1);
+                        });
+                    }
 
                     // Elemen filter generik lainnya (native <select>, input date, dsb)
                     $filterBar.find('[data-dg-filter]')
@@ -561,17 +603,34 @@
                         return $el.find('option:selected').text();
                     }
                     if (type === 'date') {
-                        var p = String($el.val()).split('-');
-                        return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : $el.val();
+                        return fmtDateId($el.val());
                     }
                     return $el.val();
                 }
 
+                // "2026-12-16" -> "16 Des 2026"
+                function fmtDateId(v) {
+                    var p = String(v || '').split('-');
+                    var bln = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+                    return p.length === 3 ? parseInt(p[2], 10) + ' ' + bln[parseInt(p[1], 10) - 1] + ' ' + p[0] : String(v || '');
+                }
+
+                // label tombol & posisi kalender mengikuti nilai hidden from / to (juga setelah chip "x" / Clear All)
                 function syncDateRange() {
-                    var $from = $filterBar.find('[data-dg-range-role="from"]');
-                    var $to   = $filterBar.find('[data-dg-range-role="to"]');
-                    $to.attr('min', $from.val() || null);
-                    $from.attr('max', $to.val() || null);
+                    var from = $filterBar.find('[data-dg-range-role="from"]').val() || '';
+                    var to   = $filterBar.find('[data-dg-range-role="to"]').val() || '';
+                    var $btn = $filterBar.find('[data-dg-exf-range]');
+                    if (!$btn.length) return;
+                    var text = 'Semua Ex Factory';
+                    if (from && to) text = fmtDateId(from) + ' - ' + fmtDateId(to);
+                    else if (from) text = 'Mulai ' + fmtDateId(from);
+                    else if (to) text = 's/d ' + fmtDateId(to);
+                    $btn.toggleClass('is-set', !!(from || to)).find('[data-dg-exf-label]').text(text);
+                    var picker = $btn.data('daterangepicker');
+                    if (picker && global.moment) {
+                        if (from) picker.setStartDate(global.moment(from));
+                        if (to) picker.setEndDate(global.moment(to));
+                    }
                 }
 
                 function escapeHtml(str) {
@@ -748,23 +807,23 @@
         {{-- Filter Ex Factory -- rentang tanggal (dari / sampai), kosong = semua.
              Dikirim sebagai {name}_from & {name}_to (format Y-m-d). --}}
         @if($exfactory ?? false)
+            {{-- daterangepicker (moment), sama dengan filter tanggal halaman Log Activity --}}
             <div class="p-0 exfactory-range">
-                <span class="exfactory-range-label">Ex Factory</span>
-                <input type="date" class="form-control"
+                <div class="exf-range-btn" data-dg-exf-range title="Rentang tanggal Ex Factory">
+                    <i class="fas fa-calendar-alt"></i>
+                    <span data-dg-exf-label>Semua Ex Factory</span>
+                    <i class="fas fa-caret-down ms-1" style="font-size:10px;"></i>
+                </div>
+                <input type="hidden"
                     data-dg-filter="{{ $exfactoryName }}_from"
                     data-dg-filter-type="date"
                     data-dg-range-role="from"
-                    data-dg-chip-label="Ex Factory Dari"
-                    title="Ex Factory dari tanggal"
-                    style="width:{{ $exfactoryWidth ?? 150 }}px">
-                <span class="exfactory-range-sep">&ndash;</span>
-                <input type="date" class="form-control"
+                    data-dg-chip-label="Ex Factory Dari">
+                <input type="hidden"
                     data-dg-filter="{{ $exfactoryName }}_to"
                     data-dg-filter-type="date"
                     data-dg-range-role="to"
-                    data-dg-chip-label="Ex Factory Sampai"
-                    title="Ex Factory sampai tanggal"
-                    style="width:{{ $exfactoryWidth ?? 150 }}px">
+                    data-dg-chip-label="Ex Factory Sampai">
             </div>
         @endif
 

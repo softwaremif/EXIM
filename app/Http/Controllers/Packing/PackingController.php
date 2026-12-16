@@ -73,6 +73,7 @@ class PackingController extends Controller
         // Gambar & breakdown CTN cukup untuk baris di halaman aktif saja.
         $this->addOrderImageToRows($data);
         $this->addCtnBreakdownToRows($data);
+        $this->addShipIdsFromPoexport($data);
 
         foreach ($data as $i => $row) {
             $row->no = $offset + $i + 1;
@@ -300,6 +301,14 @@ class PackingController extends Controller
                 $representative->packing_ctn         = (int) $group->sum('packing_ctn');
                 $representative->packing_qty_balance = $representative->packing_qty - $representative->packing_qty_plan;
                 $representative->ctn_balance         = $representative->packing_ctn - $representative->ctn;
+                // Ship ID: gabungan exportpk carton dari SEMUA popk PO+OP ini (bukan hanya popk representatif)
+                $representative->exportpks = $group
+                    ->flatMap(fn($r) => explode(',', (string) ($r->exportpks ?? '')))
+                    ->map(fn($v) => (int) trim($v))
+                    ->filter()
+                    ->unique()
+                    ->sort()
+                    ->implode(',');
 
                 $representative->_popks = $group->pluck('popk')->unique()->values()->all();
                 $representative->_popks2 = $group
@@ -320,6 +329,47 @@ class PackingController extends Controller
                 return $representative;
             })
             ->values();
+    }
+
+    // Ship ID = SP yang mencantumkan PO+OP+POref (+MIF) ini di daftar PO shipment plan (poexport, SP tidak batal),
+    // walau belum ada carton di SP itu; digabung dengan SP tempat carton-nya dialokasikan (pack.exportpk).
+    // SP yang dibatalkan (export.stscancel = 1) tidak ditampilkan, termasuk yang masih ditunjuk carton.
+    // Ex factory melekat pada PO (po.GAC), jadi tidak dipakai sebagai kunci (sering kosong, tiap SP beda tanggal).
+    private function addShipIdsFromPoexport($rows): void
+    {
+        if ($rows->isEmpty()) {
+            return;
+        }
+        $norm = fn($v) => strtoupper(trim((string) $v));
+        $poNos = $rows->pluck('POno')->map(fn($v) => trim((string) $v))->filter()->unique()->values()->all();
+        $byKey = [];
+        foreach (array_chunk($poNos, self::CHUNK_SIZE) as $chunk) {
+            $list = DB::table('poexport')
+                ->join('export', 'export.exportpk', '=', 'poexport.exportpk')
+                ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
+                ->whereIn('poexport.POno', $chunk)
+                ->get(['poexport.exportpk', 'poexport.POno', 'poexport.OP', 'poexport.poref', 'poexport.mif']);
+            foreach ($list as $pe) {
+                $byKey[$norm($pe->POno) . '|' . $norm($pe->OP) . '|' . $norm($pe->poref)][] = $pe;
+            }
+        }
+        $cartonIds = $rows->flatMap(fn($r) => array_filter(array_map('intval', explode(',', (string) ($r->exportpks ?? '')))))
+            ->unique()->values()->all();
+        $cancelled = $cartonIds
+            ? array_flip(DB::table('export')->whereIn('exportpk', $cartonIds)->where('stscancel', 1)->pluck('exportpk')->map(fn($v) => (int) $v)->all())
+            : [];
+        foreach ($rows as $r) {
+            $ids = array_filter(array_map('intval', explode(',', (string) ($r->exportpks ?? ''))), fn($id) => !isset($cancelled[$id]));
+            foreach ($byKey[$norm($r->POno) . '|' . $norm($r->OP) . '|' . $norm($r->poref)] ?? [] as $pe) {
+                // MIF poexport kosong = berlaku untuk semua MIF
+                if (empty($pe->mif) || (int) $pe->mif === (int) ($r->mif ?? 0)) {
+                    $ids[] = (int) $pe->exportpk;
+                }
+            }
+            $ids = array_values(array_unique($ids));
+            sort($ids);
+            $r->exportpks = implode(',', $ids);
+        }
     }
 
     private function resolvePackingPlanStatus($qty, $planQty): string
