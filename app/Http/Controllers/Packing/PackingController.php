@@ -359,10 +359,11 @@ class PackingController extends Controller
             ? array_flip(DB::table('export')->whereIn('exportpk', $cartonIds)->where('stscancel', 1)->pluck('exportpk')->map(fn($v) => (int) $v)->all())
             : [];
         foreach ($rows as $r) {
-            $ids = array_filter(array_map('intval', explode(',', (string) ($r->exportpks ?? ''))), fn($id) => !isset($cancelled[$id]));
+            // tanpa SP (exportpks kosong -> 0) tidak ditampilkan, kolom Ship ID tetap kosong ("-")
+            $ids = array_filter(array_map('intval', explode(',', (string) ($r->exportpks ?? ''))), fn($id) => $id > 0 && !isset($cancelled[$id]));
             foreach ($byKey[$norm($r->POno) . '|' . $norm($r->OP) . '|' . $norm($r->poref)] ?? [] as $pe) {
                 // MIF poexport kosong = berlaku untuk semua MIF
-                if (empty($pe->mif) || (int) $pe->mif === (int) ($r->mif ?? 0)) {
+                if ((int) $pe->exportpk > 0 && (empty($pe->mif) || (int) $pe->mif === (int) ($r->mif ?? 0))) {
                     $ids[] = (int) $pe->exportpk;
                 }
             }
