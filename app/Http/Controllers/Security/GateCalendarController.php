@@ -64,9 +64,24 @@ class GateCalendarController extends GateController
             ->orderBy('cont.contpk')
             ->get();
 
+        // truk / container gabungan SP (gate_trip): SP induk & anggota yang ECA-nya di luar rentang ikut dimuat,
+        // lalu tampil satu entri per truk seperti card daftar Security (groupTrips)
+        if ($this->tripReady()) {
+            $trips = $rows->pluck(self::TRIP_COLUMN)->map(fn($v) => (int) $v)->filter(fn($v) => $v > 0)->unique()->values();
+            if ($trips->isNotEmpty()) {
+                $have = $rows->pluck('contpk')->map(fn($v) => (int) $v)->all();
+                $extra = $this->containerQuery($ready, false)
+                    ->addSelect('export.closetime', 'export.etdvess', 'export.OP', 'cont.vessname')
+                    ->where(fn($q) => $q->whereIn('cont.' . self::TRIP_COLUMN, $trips->all())->orWhereIn('cont.contpk', $trips->all()))
+                    ->whereNotIn('cont.contpk', $have)
+                    ->get();
+                $rows = $rows->concat($extra)->values();
+            }
+        }
+
         $embed = $this->embedExim($request);
         // data lengkap seperti card daftar: tahap proses & persentase isian (GateController::stages) + progress stuffing
-        $decorated = $rows->map(fn($c) => $this->decorate($c, $ready));
+        $decorated = $this->groupTrips($rows->map(fn($c) => $this->decorate($c, $ready)));
         $this->attachStuffProgress($decorated);
         $doors = $this->doorsReady()
             // SP anggota truk LCL ikut pintu SP induk (withTripMembers)
@@ -81,6 +96,11 @@ class GateCalendarController extends GateController
             $arriveDiff = $c->arrived_at && $c->eta
                 ? $c->eta->diffInDays($c->arrived_at->copy()->startOfDay(), false)
                 : null;
+            // truk gabungan: info semua SP digabung (sama dengan partials/card)
+            $sps = $c->members->count() > 1 ? $c->members : collect([$c]);
+            // PO / OP satu SP sudah berisi daftar dipisah koma: dipecah supaya nilai ganda hanya tampil sekali
+            $join = fn($field) => $sps->pluck($field)->flatMap(fn($v) => in_array($field, ['POno', 'OP'], true) ? explode(',', (string) $v) : [(string) $v])
+                ->map(fn($v) => trim($v))->filter()->unique()->implode(', ') ?: null;
 
             return [
                 'contpk'    => $c->contpk,
@@ -89,16 +109,17 @@ class GateCalendarController extends GateController
                 'type'      => $c->type_label,
                 'contno'    => $c->contno_fmt,
                 'nopol'     => $c->nopol,
-                'noseal'    => $c->noseal,
-                'idship'    => $c->idship,
-                'buyer'     => $c->buyer,
-                'po'        => $c->POno,
-                'op'        => $c->OP,
-                'fwd'       => $c->fwdnm,
-                'ekspedisi' => $c->ekspedisinm ?? null,
-                'pic'       => $c->pic,
-                'pic_email' => $c->pic_email,
-                'vessel'    => $c->vessname,
+                'noseal'    => $this->tripSeal($c) ?: $c->noseal,
+                'idship'    => $join('idship'),
+                'sp_count'  => $sps->count(),
+                'buyer'     => $join('buyer'),
+                'po'        => $join('POno'),
+                'op'        => $join('OP'),
+                'fwd'       => $join('fwdnm'),
+                'ekspedisi' => $join('ekspedisinm'),
+                'pic'       => $join('pic'),
+                'pic_email' => $join('pic_email'),
+                'vessel'    => $join('vessname'),
                 'eta'       => $c->eta ? $c->eta->toDateString() : null,
                 'eta_days'  => $c->eta ? $c->eta_days : null,
                 'arrived'   => $c->arrived_at ? $c->arrived_at->format('Y-m-d H:i') : null,

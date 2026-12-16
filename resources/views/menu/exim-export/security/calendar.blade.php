@@ -261,7 +261,9 @@
     const mark = s => `<i class="cal-mk st-${s}" aria-hidden="true"></i>`;
     const stText = s => `<span class="cal-st st-${s}">${mark(s)}${ST[s]}</span>`;
     const identHtml = c => c.ident ? esc(c.ident) : `<span class="cal-muted">${c.is_lcl ? 'pelat belum diisi' : 'no. container belum diisi'}</span>`;
-    const kindHtml = c => c.is_lcl ? 'LCL' : esc(c.type);
+    // truk / container gabungan beberapa SP (gate_trip): satu entri, jumlah SP ditandai
+    const spTag = c => c.sp_count > 1 ? ` · ${c.sp_count} SP` : '';
+    const kindHtml = c => (c.is_lcl ? 'LCL' : esc(c.type)) + spTag(c);
 
     function diffHtml(c) {
         if (c.diff === null || c.diff === undefined) {
@@ -414,7 +416,7 @@
                 k === state.day ? 'is-sel' : '',
                 date.getDay() === 0 ? 'is-wkend' : '',   // hanya Minggu diberi latar abu-abu; Sabtu putih (hari kerja)
             ].join(' ');
-            const lines = evs.slice(0, 4).map(c => `<span class="cal-line st-${c.status}" title="${esc(`${c.ident || 'belum diisi'} · ${ST[c.status]} · ${c.buyer || ''}`)}">${mark(c.status)}<span>${c.ident ? esc(c.ident) : '<span class="cal-muted">belum diisi</span>'}</span>${c.is_lcl ? '<small>LCL</small>' : ''}</span>`).join('');
+            const lines = evs.slice(0, 4).map(c => `<span class="cal-line st-${c.status}" title="${esc(`${c.ident || 'belum diisi'} · ${ST[c.status]} · ${c.idship || ''} · ${c.buyer || ''}`)}">${mark(c.status)}<span>${c.ident ? esc(c.ident) : '<span class="cal-muted">belum diisi</span>'}</span>${c.is_lcl ? '<small>LCL</small>' : ''}${c.sp_count > 1 ? `<small>${c.sp_count} SP</small>` : ''}</span>`).join('');
             const more = evs.length > 4 ? `<span class="cal-cell__more">${evs.length - 4} lainnya</span>` : '';
             const marks = evs.slice(0, 8).map(c => mark(c.status)).join('');
             const foot = [arr ? `${arr} tiba` : '', dep ? `${dep} keluar` : ''].filter(Boolean).join(' · ');
