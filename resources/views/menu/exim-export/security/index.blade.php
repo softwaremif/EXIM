@@ -57,8 +57,27 @@
             <a class="sg-btn sg-btn--ghost sg-btn--icon sg-appbar__back" href="{{ $listUrl }}" aria-label="Kembali ke daftar">@include('menu.exim-export.security.partials.icon', ['name' => 'back'])</a>
         @endif
         <h1 class="sg-appbar__title">
-            Container masuk
-            <span class="sg-appbar__sub">{{ now()->isoFormat('dddd, D MMM YYYY') }}</span>
+            Security Gate
+            {{-- tanggal + jam berjalan, mengikuti jam server (selisih jam perangkat dikoreksi), lihat skrip di bawah --}}
+            <span class="sg-appbar__sub" id="sgClock" data-now="{{ (int) round(microtime(true) * 1000) }}">{{ now()->isoFormat('dddd, D MMM YYYY') }} · <b class="sg-mono">{{ now()->format('H:i:s') }}</b> WIB</span>
+            <script>
+            (function () {
+                var el = document.getElementById('sgClock');
+                if (!el) return;
+                var offset = Number(el.dataset.now) - Date.now();
+                var DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+                var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+                var p = function (n) { return (n < 10 ? '0' : '') + n; };
+                // jam WIB (UTC+7) dari jam server, tidak tergantung zona waktu perangkat
+                function tick() {
+                    var d = new Date(Date.now() + offset + 7 * 3600000);
+                    el.innerHTML = DAYS[d.getUTCDay()] + ', ' + d.getUTCDate() + ' ' + MON[d.getUTCMonth()] + ' ' + d.getUTCFullYear()
+                        + ' · <b class="sg-mono">' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()) + ':' + p(d.getUTCSeconds()) + '</b> WIB';
+                }
+                tick();
+                setInterval(tick, 1000);
+            })();
+            </script>
         </h1>
         {{-- truk / container dalam perjalanan pindah MIF (hilang setelah Terima kedatangan) --}}
         @include('menu.exim-export.security.partials.transit')
