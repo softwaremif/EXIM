@@ -23,6 +23,10 @@ use Illuminate\Validation\ValidationException;
 class GateController extends Controller
 {
     const GUSER_SECURITY = 46;
+    // Container / truk yang tiba sebelum tanggal ini & tidak tercatat gate out dianggap SUDAH KELUAR (sebelum Security
+    // Gate dipakai penuh). Harus sama dengan FinishgoodStuffingController::SUSULAN_BEFORE di sistem Packing, supaya jumlah
+    // "Sudah keluar" di Security Gate & tab Container Finish Good Stuffing sama (carton-nya disusulkan manual di Packing).
+    const ASSUMED_OUT_BEFORE = '2026-12-01';
     const GUSER_IT = 34;   // IT boleh membuka Security Gate; akun IT bukan pos security, jadi tidak dibatasi MIF
     const CHUNK_SIZE = 2 * 1024 * 1024;      // potongan upload maks 2 MB (lebih kecil kalau batas PHP server lebih kecil, chunkSize())
     const MAX_FOTO_BYTES = 10 * 1024 * 1024;
@@ -345,7 +349,7 @@ class GateController extends Controller
 
         // truk LCL yang dipakai beberapa SP tampil satu kartu (lihat TRIP_COLUMN)
         // daftar ikut memuat truk / container yang dibatalkan (filter Dibatalkan, hanya untuk dilihat)
-        $all = $this->groupTrips($this->containerQuery($ready, true, true)->get()->map(fn($c) => $this->decorate($c, $ready)));
+        $all = $this->groupTrips($this->containerQuery($ready, true, true)->get()->map(fn($c) => $this->markAssumedOut($this->decorate($c, $ready))));
 
         // filter lokasi (cont.mif_tiba, lihat ARRIVE_MIF_COLUMN): disimpan di session supaya terbawa ke semua link / redirect
         $lokReady = self::arriveMifReady();
@@ -390,7 +394,18 @@ class GateController extends Controller
             $counts[$key] = $all->filter(fn($c) => $this->matchesFilter($c, $key))->count();
         }
 
-        $containers = $all->filter(fn($c) => $this->matchesFilter($c, $filter))
+        // rincian Sudah keluar: gate out tercatat / dianggap keluar (tiba < ASSUMED_OUT_BEFORE); total tetap di "Sudah keluar"
+        $keluar = $filter === 'departed' ? (string) $request->query('keluar', '') : '';
+        $keluar = array_key_exists($keluar, self::KELUAR_FILTERS) ? $keluar : '';
+        $keluarCounts = [];
+        if ($filter === 'departed') {
+            $departedAll = $all->filter(fn($c) => $this->matchesFilter($c, 'departed'));
+            foreach (array_keys(self::KELUAR_FILTERS) as $key) {
+                $keluarCounts[$key] = $departedAll->filter(fn($c) => $this->matchesKeluar($c, $key))->count();
+            }
+        }
+
+        $containers = $all->filter(fn($c) => $this->matchesFilter($c, $filter) && $this->matchesKeluar($c, $keluar))
             ->sortBy(fn($c) => $c->sort_key)
             ->values();
         $this->attachStuffProgress($containers);
@@ -439,6 +454,10 @@ class GateController extends Controller
             'counts'     => $counts,
             'filters'    => $this->filters(),
             'filter'     => $filter,
+            'keluar'     => $keluar,
+            'keluarFilters' => $filter === 'departed' ? self::KELUAR_FILTERS : [],
+            'keluarCounts'  => $keluarCounts,
+            'assumedBefore' => Carbon::parse(self::ASSUMED_OUT_BEFORE),
             'q'          => $q,
             'selected'   => $selected,
             'editing'    => $editing,
@@ -1682,6 +1701,18 @@ class GateController extends Controller
         ];
     }
 
+    // rincian filter "Sudah keluar" (?keluar=, pilihan kecil di bawah tombol filter, hanya saat filter Sudah keluar)
+    const KELUAR_FILTERS = ['' => 'Semua', 'gate' => 'Gate out tercatat', 'dianggap' => 'Dianggap keluar'];
+
+    protected function matchesKeluar($c, string $keluar): bool
+    {
+        switch ($keluar) {
+            case 'gate':     return empty($c->assumed_out);
+            case 'dianggap': return !empty($c->assumed_out);
+        }
+        return true;
+    }
+
     // filter lokasi di daftar Security; gabungan (12 / 21) ikut tampil di MIF 1 maupun MIF 2
     const LOKASI_FILTERS = ['' => 'Semua', '1' => 'MIF 1', '2' => 'MIF 2', 'none' => 'Belum dipilih'];
 
@@ -1758,6 +1789,8 @@ class GateController extends Controller
                 if (in_array('gate_out_at', $this->contColumns(), true)) {
                     $q->orWhereNotNull('cont.gate_out_at');
                 }
+                // tiba sebelum ASSUMED_OUT_BEFORE: dianggap sudah keluar (markAssumedOut), ikut kumulatif
+                $q->orWhere('cont.actcontdate', '<', self::ASSUMED_OUT_BEFORE);
             }))
             ->select($cols);
     }
@@ -1838,6 +1871,20 @@ class GateController extends Controller
             ? (9999999999 - $moment->timestamp)
             : ($eta ? $eta->format('Ymd') : '99999999')) . '|' . str_pad($c->contpk, 10, '0', STR_PAD_LEFT);
 
+        return $c;
+    }
+
+    // Daftar container (halaman Security & api/gateContainers): sudah tiba sebelum ASSUMED_OUT_BEFORE tapi tidak tercatat
+    // gate out -> dihitung "Sudah keluar" ($c->assumed_out). Detail container tetap memakai decorate() biasa (data bisa dilengkapi).
+    protected function markAssumedOut($c)
+    {
+        $c->assumed_out = false;
+        if (in_array($c->status, ['arrived', 'rejected'], true) && $c->arrived_at
+            && $c->arrived_at->lt(Carbon::parse(self::ASSUMED_OUT_BEFORE))) {
+            $c->status = 'departed';
+            $c->assumed_out = true;
+            $c->sort_key = '5|' . (9999999999 - $c->arrived_at->timestamp) . '|' . str_pad($c->contpk, 10, '0', STR_PAD_LEFT);
+        }
         return $c;
     }
 

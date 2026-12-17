@@ -22,6 +22,10 @@
     if ($isCancelled) {
         $etaText = 'Dibatalkan ' . $c->cancelled_at->format('H:i') . ' · ' . $c->cancelled_at->isoFormat('D MMM');
         $action = '';
+    } elseif ($c->status === 'departed' && !empty($c->assumed_out)) {
+        // tiba sebelum ASSUMED_OUT_BEFORE, tidak tercatat gate out (GateController::markAssumedOut)
+        $etaText = 'Dianggap keluar · tiba ' . $c->arrived_at->isoFormat('D MMM YYYY');
+        $action = 'Lihat data ›';
     } elseif ($c->status === 'departed') {
         $etaText = 'Keluar ' . $c->departed_at->format('H:i') . ' · ' . $c->departed_at->isoFormat('D MMM');
         $action = 'Lihat data ›';
@@ -55,7 +59,7 @@
             @if ($isCancelled)
                 <p class="sg-card__no">{{ $c->ident ?: '#' . $c->contpk }}</p>
             @else
-                <a class="sg-card__link" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $c->contpk])) }}">
+                <a class="sg-card__link" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'keluar' => $keluar ?? '', 'q' => $q, 'cont' => $c->contpk])) }}">
                     @if ($c->ident)
                         <p class="sg-card__no">{{ $c->ident }}</p>
                     @else
@@ -179,7 +183,7 @@
                 </button>
             @endif
             @if ($c->arrived_at && $ready && !$isCancelled)
-                <a class="sg-card__edit" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q, 'cont' => $c->contpk, 'edit' => 1])) }}" aria-label="Edit data {{ $c->ident ?: 'container' }}">
+                <a class="sg-card__edit" href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'keluar' => $keluar ?? '', 'q' => $q, 'cont' => $c->contpk, 'edit' => 1])) }}" aria-label="Edit data {{ $c->ident ?: 'container' }}">
                     @include('menu.exim-export.security.partials.icon', ['name' => 'edit'])Edit
                 </a>
             @endif

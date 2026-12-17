@@ -2,7 +2,7 @@
     $hasSel = (bool) $selected;
     // awalan nama file salinan foto di perangkat (saveMediaCopy): no. container / pelat
     $mediaName = $hasSel ? trim(preg_replace('/[^A-Za-z0-9-]+/', '-', ($selected->ident ?? '') ?: 'cont' . $selected->contpk), '-') : 'security';
-    $listUrl = route('security.gate.index', array_filter(['filter' => $filter, 'q' => $q]));
+    $listUrl = route('security.gate.index', array_filter(['filter' => $filter, 'keluar' => $keluar ?? '', 'q' => $q]));
 @endphp
 <!doctype html>
 <html lang="id">
@@ -135,6 +135,9 @@
                 <div class="stf-row">
                     <form method="get" action="{{ route('security.gate.index') }}" role="search">
                         <input type="hidden" name="filter" value="{{ $filter }}">
+                        @if (($keluar ?? '') !== '')
+                            <input type="hidden" name="keluar" value="{{ $keluar }}">
+                        @endif
                         <label class="sg-search">
                             @include('menu.exim-export.security.partials.icon', ['name' => 'search'])
                             <input type="search" name="q" value="{{ $q }}" placeholder="Cari no. container / pelat / shipment" aria-label="Cari container">
@@ -162,6 +165,19 @@
                         ])
                     @endif
                 </div>
+                {{-- rincian Sudah keluar (GateController::KELUAR_FILTERS): jumlah semua = Sudah keluar = tab Container Packing --}}
+                @if (!empty($keluarFilters))
+                    <nav class="sg-chips sg-keluar" aria-label="Rincian sudah keluar">
+                        @foreach ($keluarFilters as $key => $label)
+                            <a class="sg-chip {{ (string) $keluar === (string) $key ? 'is-active' : '' }}"
+                                href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'keluar' => $key, 'q' => $q])) }}"
+                                @if ($key === 'dianggap') title="Tiba sebelum {{ $assumedBefore->isoFormat('D MMM YYYY') }} & tidak tercatat gate out" @endif
+                                @if ((string) $keluar === (string) $key) aria-current="true" @endif>
+                                {{ $label }} <span class="sg-chip__count">{{ $keluarCounts[$key] ?? 0 }}</span>
+                            </a>
+                        @endforeach
+                    </nav>
+                @endif
                 </div>
 
                 {{-- kartu 1 / 2 / 3 kolom mengikuti lebar panel daftar (security-gate.css .sg-cards) --}}
@@ -895,7 +911,7 @@
                 if (!res.ok || res.redirected) { location.href = url; return; }
                 const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
                 if (seq !== searchSeq) return;
-                ['.sg-cards', '.sg-filters'].forEach(sel => {
+                ['.sg-cards', '.sg-filters', '.sg-keluar'].forEach(sel => {
                     const cur = document.querySelector(sel), next = doc.querySelector(sel);
                     if (cur && next) cur.innerHTML = next.innerHTML;
                 });

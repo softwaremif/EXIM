@@ -25,7 +25,7 @@ class GateFeedController extends GateController
         // Semua container (tanpa jendela waktu daftar security), supaya Packing bisa memantau carton yang belum
         // di-stuffing di container mana pun. Container tiba > 7 hari lalu & belum tercatat keluar (umumnya data sebelum
         // gate security dipakai) dipisah ke "stale", tidak dihitung "Di area MIF" -- area tetap sama dengan halaman security.
-        $all = $this->groupTrips($this->containerQuery($ready, false, true)->get()->map(fn($c) => $this->decorate($c, $ready)));
+        $all = $this->groupTrips($this->containerQuery($ready, false, true)->get()->map(fn($c) => $this->markAssumedOut($this->decorate($c, $ready))));
         $activeVisits = $this->doorsReady() ? DB::table(self::STUFFING_TABLE)->where('aktif', 1)->get()->keyBy('contpk') : collect();
         foreach ($all as $c) {
             $c->door = $activeVisits->get($c->contpk);
@@ -227,6 +227,7 @@ class GateFeedController extends GateController
             'arrive_at'  => $c->arrive_at ? $c->arrive_at->toDateTimeString() : null,
             'check_at'   => $c->arrived_at ? $c->arrived_at->toDateTimeString() : null,
             'out_at'     => $c->departed_at ? $c->departed_at->toDateTimeString() : null,
+            'assumed_out' => !empty($c->assumed_out),   // tiba < ASSUMED_OUT_BEFORE tanpa gate out: dianggap sudah keluar
             // isian form Batalkan (security): jam keluar, alasan, petugas (tanpa NRK), pencatat
             'cancel'     => !empty($c->cancel) ? [
                 'at'      => $c->cancel->at ? $c->cancel->at->toDateTimeString() : null,
