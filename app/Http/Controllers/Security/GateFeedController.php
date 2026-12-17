@@ -22,21 +22,29 @@ class GateFeedController extends GateController
     public function list()
     {
         $ready = $this->gateColumnsReady();
-        $all = $this->groupTrips($this->containerQuery($ready, true, true)->get()->map(fn($c) => $this->decorate($c, $ready)));
+        // Semua container (tanpa jendela waktu daftar security), supaya Packing bisa memantau carton yang belum
+        // di-stuffing di container mana pun. Container tiba > 7 hari lalu & belum tercatat keluar (umumnya data sebelum
+        // gate security dipakai) dipisah ke "stale", tidak dihitung "Di area MIF" -- area tetap sama dengan halaman security.
+        $all = $this->groupTrips($this->containerQuery($ready, false, true)->get()->map(fn($c) => $this->decorate($c, $ready)));
         $activeVisits = $this->doorsReady() ? DB::table(self::STUFFING_TABLE)->where('aktif', 1)->get()->keyBy('contpk') : collect();
         foreach ($all as $c) {
             $c->door = $activeVisits->get($c->contpk);
         }
-        $area = $all->filter(fn($c) => $this->matchesFilter($c, 'arrived'))->sortBy(fn($c) => $c->sort_key)->values();
+        $staleBefore = now()->startOfDay()->subDays(7);
+        $isStale = fn($c) => !empty($c->actcontdate) && \Carbon\Carbon::parse($c->actcontdate)->lt($staleBefore);
+        $arrived = $all->filter(fn($c) => $this->matchesFilter($c, 'arrived'));
+        $area = $arrived->reject($isStale)->sortBy(fn($c) => $c->sort_key)->values();
+        $stale = $arrived->filter($isStale)->sortByDesc(fn($c) => (string) $c->actcontdate)->values();
         $departed = $all->filter(fn($c) => $this->matchesFilter($c, 'departed'))->sortBy(fn($c) => $c->sort_key)->values();
         $cancelled = $all->filter(fn($c) => $this->matchesFilter($c, 'cancelled'))->sortBy(fn($c) => $c->sort_key)->values();
-        $this->attachStuffProgress($area->concat($departed));
+        $this->attachStuffProgress($area->concat($stale)->concat($departed));
         $this->attachCancelInfo($cancelled);
 
         return response()->json([
             'success'     => true,
             'server_time' => now()->toDateTimeString(),
             'area'        => $area->map(fn($c) => $this->card($c))->values(),
+            'stale'       => $stale->map(fn($c) => $this->card($c))->values(),
             'departed'    => $departed->map(fn($c) => $this->card($c))->values(),
             'cancelled'   => $cancelled->map(fn($c) => $this->card($c))->values(),
         ]);
