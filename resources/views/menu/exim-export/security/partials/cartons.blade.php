@@ -158,12 +158,24 @@
     .ck-size i { font-style: normal; color: var(--ink-muted); }
     .ck-size.is-miss { border-color: var(--signal); background: var(--signal-soft); }
     .ck-miss { color: var(--signal-ink); font-weight: 700; }
+    /* dalam perjalanan pindah MIF (partials/cartons-transit) */
+    .ck-card .ck-transit { margin-bottom: var(--space-3); }
+    .ck-modal .ck-transit { margin: 0 var(--space-4) var(--space-2); }
+    .ck-transit__act { margin-top: var(--space-2); }
 </style>
 
 @php
     // truk LCL dipakai beberapa SP: centang carton per SP ($s->ck = SP yang dipilih, ?sp=contpk)
     $ck = $s->ck ?? $s;
     $ckSps = ($s->members ?? collect())->count() > 1 ? $s->members : collect();
+    // dalam perjalanan pindah MIF: centang terkunci sampai MIF tujuan menekan Terima kedatangan (partials/cartons-transit)
+    $ckSt = $s->stuffing ?? null;
+    $ckTransit = !$s->departed_at && $ckSt && !empty($ckSt->transit) && !empty($ckSt->last);
+    $ckFrom = $ckTransit ? (int) $ckSt->last->mif : null;
+    $ckTo = $ckTransit ? (int) ($ckSt->last->tujuan_mif ?: $ckSt->mif) : null;
+    $ckSince = $ckTransit && !empty($ckSt->last->keluar) ? $ckSt->last->keluar->format('H:i') : null;
+    $ckCanReceive = $ckTransit && (($posMif ?? null) === null || (int) $posMif === $ckTo);
+    $ckNoun = $s->is_lcl ? 'Truk' : 'Container';
 @endphp
 {{-- $panel: tab halaman detail tempat ringkasan ini tampil; modal di bawah sengaja di luar tab supaya tetap bisa dibuka (scan stuffing) --}}
 <section class="sg-section" id="ckSection" @isset($panel) data-panel="{{ $panel }}" role="tabpanel" @endisset data-url="{{ route('security.gate.cartons', $ck->contpk) }}{{ !empty($editMode) ? '?edit=1' : '' }}" data-edit="{{ !empty($editMode) ? 1 : 0 }}"
@@ -184,6 +196,9 @@
         <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon" id="ckReload" aria-label="Muat ulang">@include('menu.exim-export.security.partials.icon', ['name' => 'refresh'])</button>
     </div>
     <div class="ck-card">
+        @if ($ckTransit)
+            @include('menu.exim-export.security.partials.cartons-transit')
+        @endif
         <div class="ck-prog" aria-hidden="true"><i class="p-ok" data-prog-ok style="width:0"></i><i class="p-scan" data-prog-scan style="width:0"></i></div>
         <div class="ck-prog-text"><span data-prog-text>Memuat carton...</span><span data-prog-pct></span></div>
         <div class="ck-mifbar" data-mifbar hidden></div>
@@ -249,6 +264,9 @@
     <div class="ck-scanmsg" id="ckScanMsg" role="status" aria-live="assertive">
         @include('menu.exim-export.security.partials.icon', ['name' => 'qr'])<span data-msg>Scan barcode carton dengan scanner untuk centang langsung.</span>
     </div>
+    @if ($ckTransit)
+        @include('menu.exim-export.security.partials.cartons-transit')
+    @endif
     <div class="sg-alert sg-alert--danger ck-alert" id="ckAlert" role="alert" hidden>
         @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])<div data-msg></div>
     </div>
@@ -383,7 +401,8 @@
         }).join('');
         modal.querySelector('[data-sync]').textContent = syncedAt ? 'diperbarui ' + syncedAt.toTimeString().slice(0, 5) : '';
         $('ckOpen').disabled = !n.all;
-        sec.querySelector('[data-open-label]').textContent = locked ? 'Lihat centang carton' : (n.scanned ? `Buka centang carton (${n.scanned} siap)` : 'Buka centang carton');
+        sec.querySelector('[data-open-label]').textContent = data.transit ? 'Lihat carton (terkunci, dalam perjalanan)'
+            : locked ? 'Lihat centang carton' : (n.scanned ? `Buka centang carton (${n.scanned} siap)` : 'Buka centang carton');
         if (!modal.hidden) renderGrid();
     }
 
@@ -662,7 +681,7 @@
             return scanMsg('err', m ? `<b>${esc(raw)}</b> adalah isi Carton Besar <b>${esc(m.carton)}</b> -- scan barcode carton besarnya.`
                 : `Barcode <b>${esc(raw)}</b> tidak ada di container ini.`);
         }
-        if (data.locked) return scanMsg('err', 'Container sudah keluar MIF -- centang terkunci.');
+        if (data.locked) return scanMsg('err', data.transit ? esc(data.transit.message) : 'Container sudah keluar MIF -- centang terkunci.');
         if (c.state === 'pending') return scanMsg('err', `Carton <b>${esc(c.carton)}</b> belum di-scan tim stuffing.`, c.key);
         if (DONE.includes(c.state)) return scanMsg('info', `Carton <b>${esc(c.carton)}</b> sudah dicentang${c.cekdate2 ? ' jam ' + time(c.cekdate2) : ''}.`, c.key);
         if (await save({ keys: [c.key], checked: 1 }, null)) {
@@ -689,6 +708,14 @@
 
     // ---------- event ----------
     $('ckOpen').addEventListener('click', () => openModal());
+    // dalam perjalanan pindah MIF: tombol Terima kedatangan memakai tombol di kartu Lokasi stuffing (konfirmasi di sana)
+    document.querySelectorAll('[data-ck-receive]').forEach(b => b.addEventListener('click', () => {
+        const target = document.querySelector('#sec-door [data-door-receive]');
+        if (!modal.hidden) closeModal();
+        if (!target) return alertMsg('ckCardAlert', 'Tombol Terima kedatangan ada di tab Muat, bagian Lokasi stuffing. Muat ulang halaman bila tidak terlihat.');
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        target.click();
+    }));
     sec.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => openModal(b.dataset.open)));
     $('ckReload').addEventListener('click', load);
     $('ckReloadIn').addEventListener('click', load);

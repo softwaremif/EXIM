@@ -719,8 +719,23 @@ class GateController extends Controller
             return response()->json(['message' => $res->json('message') ?: 'Data carton tidak bisa dimuat dari sistem Packing List.'], 502);
         }
         // Sudah keluar MIF -> centang dikunci (hanya lihat), kecuali dibuka dari mode edit (?edit=1)
+        // Dalam perjalanan pindah MIF -> dikunci sampai MIF tujuan menekan Terima kedatangan (transit, lihat ensureNotInTransit)
         // me: akun pos yang login (centang akun lain hanya bisa dilihat); null = boleh membatalkan semua
-        return response()->json($res->json() + ['locked' => !empty($cont->gate_out_at) && !$request->boolean('edit'),
+        $t = empty($cont->gate_out_at) ? $this->transitVisit($this->doorPk($cont)) : null;
+        $transit = null;
+        if ($t) {
+            $noun = $this->isLcl($cont) ? 'Truk' : 'Container';
+            $to = (int) $t->tujuan_mif;
+            $transit = [
+                'from'        => (int) $t->mif,
+                'to'          => $to,
+                'can_receive' => $this->posMif() === null || $this->posMif() === $to,
+                'message'     => "{$noun} sedang dalam perjalanan pindah dari MIF {$t->mif} ke MIF {$to}. Centang carton terkunci sampai "
+                    . ($this->posMif() === $to ? 'Anda menekan Terima kedatangan.' : "security MIF {$to} menekan Terima kedatangan."),
+            ];
+        }
+        return response()->json($res->json() + ['locked' => (!empty($cont->gate_out_at) && !$request->boolean('edit')) || $t !== null,
+            'transit' => $transit,
             'me' => $this->posMif() !== null ? $this->posLabel($this->posMif()) : null]);
     }
 
