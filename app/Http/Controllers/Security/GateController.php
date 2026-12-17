@@ -1711,7 +1711,7 @@ class GateController extends Controller
     }
 
     // container dari shipment plan yang belum dibatalkan; untuk daftar ($window) dibatasi
-    // yang belum tiba (ECA 30 hari ke belakang s/d 7 hari ke depan) atau tiba 7 hari terakhir
+    // yang belum tiba (ECA 30 hari ke belakang s/d 7 hari ke depan), tiba 7 hari terakhir, atau sudah keluar (semua)
     // $withCancelled: ikut truk / container yang dibatalkan (hanya daftar Security, filter Dibatalkan); selain itu container aktif saja
     protected function containerQuery(bool $ready, bool $window = true, bool $withCancelled = false)
     {
@@ -1754,6 +1754,10 @@ class GateController extends Controller
                 $q->where(fn($w) => $w->whereNull('cont.actcontdate')
                     ->whereBetween('export.contdate', [$today->copy()->subDays(30)->toDateString(), $today->copy()->addDays(7)->toDateString()]))
                     ->orWhere('cont.actcontdate', '>=', $today->copy()->subDays(7));
+                // filter Sudah keluar: semua truk / container yang pernah keluar (kumulatif, tidak dibatasi 7 hari)
+                if (in_array('gate_out_at', $this->contColumns(), true)) {
+                    $q->orWhereNotNull('cont.gate_out_at');
+                }
             }))
             ->select($cols);
     }
