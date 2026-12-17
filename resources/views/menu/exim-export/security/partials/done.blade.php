@@ -25,7 +25,9 @@
     $stay = null;
     if ($s->departed_at) {
         $mins = $actualAt->diffInMinutes($s->departed_at);
-        $stay = ($mins >= 60 ? intdiv($mins, 60) . ' jam ' : '') . ($mins % 60) . ' menit di area';
+        // lama di area: hari + jam (>= 1 hari), jam + menit, atau menit
+        $stay = ($mins >= 1440 ? intdiv($mins, 1440) . ' hari ' . intdiv($mins % 1440, 60) . ' jam'
+            : ($mins >= 60 ? intdiv($mins, 60) . ' jam ' . ($mins % 60) . ' menit' : $mins . ' menit')) . ' di area';
     }
     // kode => [pertanyaan, jawaban aman, bagian, kelompok]
     $items = [];
@@ -52,7 +54,7 @@
 <ol class="sg-stepper" id="doneStepper" role="tablist" aria-label="Tahap container">
     @foreach ($tabs as $tab => [$label, $state])
         <li class="sg-step {{ $state }}" data-tab="{{ $tab }}">
-            <a class="sg-step__label" href="#panel-{{ $tab }}" role="tab" aria-controls="panel-{{ $tab }}">{{ $loop->iteration }}. {{ $label }}</a>
+            <a class="sg-step__label" href="#panel-{{ $tab }}" role="tab" aria-controls="panel-{{ $tab }}"><span class="sg-step__no">{{ $loop->iteration }}<span class="visually-hidden">.</span></span> <span class="sg-step__text">{{ $label }}</span></a>
         </li>
     @endforeach
 </ol>
@@ -118,25 +120,41 @@
     <div class="sg-panel" id="panel-in" data-panel="in" role="tabpanel">
     {{-- Gate in = jam Catat jam tiba (cont.gate_arrive_at; data lama tanpa jam tiba: jam pemeriksaan);
          Jam pemeriksaan = jam Simpan pemeriksaan (cont.actcontdate) --}}
-    <div class="sg-arrival">
-        <span class="sg-arrival__label">Gate in</span>
-        <span class="sg-arrival__time">{{ $actualAt->format('H:i') }}</span>
-        <span class="sg-arrival__date">{{ $actualAt->isoFormat('dddd, D MMM YYYY') }}{{ $s->arrive_guard ? ' · ' . $s->arrive_guard['nama'] : '' }}</span>
-        @if ($deltaText)
-            <span class="sg-arrival__delta {{ $deltaClass }}">@include('menu.exim-export.security.partials.icon', ['name' => 'clock']){{ $deltaText }}</span>
-        @endif
-        <div class="sg-arrival__out">
-            <span class="sg-arrival__label">Jam pemeriksaan</span>
-            <span class="sg-arrival__time sg-arrival__time--sm">{{ $s->arrived_at->format('H:i') }}</span>
-            <span class="sg-arrival__date">{{ $s->arrived_at->isoFormat('dddd, D MMM YYYY') }}</span>
-        </div>
-        @if ($s->departed_at)
-            <div class="sg-arrival__out">
-                <span class="sg-arrival__label">Keluar MIF</span>
-                <span class="sg-arrival__time sg-arrival__time--sm">{{ $s->departed_at->format('H:i') }}</span>
-                <span class="sg-arrival__date">{{ $s->departed_at->isoFormat('dddd, D MMM YYYY') }} · {{ $stay }}</span>
+    {{-- tiga jam utama berdampingan + security tiap proses (security-gate-bs.css .sg-times):
+         Gate in = pencatat jam tiba (gate_arrive_guard), Pemeriksaan = petugas security gate in, Keluar = petugas gate out --}}
+    @php
+        $guardsOf = fn($list) => collect($list ?: [])->map(fn($p) => (array) $p)->filter(fn($p) => !empty($p['nama']) || !empty($p['karid']))->values();
+        $timeCells = [
+            ['Gate in', 'truck', $actualAt, $s->arrive_guard ? $guardsOf([$s->arrive_guard]) : ($s->arrive_guard_nrk ? $guardsOf([['karid' => $s->arrive_guard_nrk]]) : collect()), 'Pencatat jam tiba', null,
+                $s->arrive_at ? 'Belum diisi' : 'Tidak tercatat (data lama)'],
+            ['Pemeriksaan', 'check', $s->arrived_at, $guardsOf($s->in_guards ?? []), 'Petugas pemeriksaan', null, 'Belum diisi'],
+            ['Keluar MIF', 'logout', $s->departed_at, $guardsOf($s->out_guards ?? []), 'Petugas gate out', $stay, 'Belum diisi'],
+        ];
+    @endphp
+    <div class="sg-times">
+        @foreach ($timeCells as [$tLabel, $tIcon, $tAt, $tGuards, $tWho, $tExtra, $tNone])
+            <div class="sg-time {{ $tAt ? '' : 'is-pending' }}">
+                <span class="sg-time__label">@include('menu.exim-export.security.partials.icon', ['name' => $tIcon]){{ $tLabel }}</span>
+                <span class="sg-time__value">{{ $tAt ? $tAt->format('H:i') : '--:--' }}</span>
+                <span class="sg-time__sub">{{ $tAt ? $tAt->isoFormat('ddd, D MMM YYYY') : 'Belum keluar' }}{{ $tExtra ? ' · ' . $tExtra : '' }}</span>
+                @if ($loop->first && $deltaText)
+                    <span class="sg-time__delta {{ $deltaClass }}">@include('menu.exim-export.security.partials.icon', ['name' => 'clock']){{ $deltaText }}</span>
+                @endif
+                @if ($tAt)
+                    <div class="sg-time__who">
+                        <span class="sg-time__whotitle">{{ $tWho }}</span>
+                        @forelse ($tGuards as $g)
+                            <span class="sg-time__guard" title="{{ !empty($g['karid']) ? 'NRK ' . $g['karid'] : '' }}{{ !empty($g['depnm']) ? ' · ' . $g['depnm'] : '' }}">
+                                @include('menu.exim-export.security.partials.person-avatar', ['nama' => $g['nama'] ?? '', 'foto' => !empty($g['karid']) && ($g['src'] ?? 'hrd') !== 'hl' ? ($s->people_foto[$g['karid']] ?? null) : null])
+                                <span>{{ ($g['nama'] ?? null) ?: 'NRK ' . $g['karid'] }}</span>
+                            </span>
+                        @empty
+                            <span class="sg-time__none">{{ $tNone }}</span>
+                        @endforelse
+                    </div>
+                @endif
             </div>
-        @endif
+        @endforeach
     </div>
 
     <section class="sg-section">
@@ -153,67 +171,52 @@
         @if ($s->edited_at)
             <p class="sg-edited">Terakhir diubah {{ $s->edited_at->isoFormat('D MMM YYYY, HH:mm') }}{{ $s->editor ? ' oleh ' . $s->editor : '' }}</p>
         @endif
-        <dl class="sg-card__meta" style="margin:0">
-            <dt>Jenis</dt><dd><span class="sg-kind {{ $s->is_lcl ? 'sg-kind--lcl' : '' }}">{{ $s->is_lcl ? 'LCL' : 'Container' }}</span> {{ $s->is_lcl ? '' : $s->type_label }}</dd>
+        <dl class="sg-info sg-info--grid">
+            <div><dt>Jenis</dt><dd><span class="badge rounded-pill sg-kind {{ $s->is_lcl ? 'sg-kind--lcl' : '' }}">{{ $s->is_lcl ? 'LCL' : 'Container' }}</span> {{ $s->is_lcl ? '' : $s->type_label }}</dd></div>
             @if (!$s->is_lcl || $s->contno_fmt)
-                <dt>Container</dt><dd class="sg-mono">{{ $s->contno_fmt ?: '-' }}</dd>
+                <div><dt>No. container</dt><dd class="sg-mono">{{ $s->contno_fmt ?: '-' }}</dd></div>
             @endif
-            <dt>No. seal</dt><dd class="sg-mono">{{ $s->noseal ?: '-' }}</dd>
-            <dt>Shipment</dt><dd class="sg-mono">{{ $s->idship }}</dd>
-            <dt>Buyer</dt><dd>{{ $s->buyer ?: '-' }}</dd>
-            <dt>Pelat</dt><dd class="sg-mono">{{ $s->nopol ?: '-' }}</dd>
+            <div><dt>No. seal</dt><dd class="sg-mono">{{ $s->noseal ?: '-' }}</dd></div>
+            <div><dt>Shipment</dt><dd class="sg-mono">{{ $s->idship }}</dd></div>
+            <div><dt>Buyer</dt><dd>{{ $s->buyer ?: '-' }}</dd></div>
+            <div><dt>Pelat truk</dt><dd class="sg-mono">{{ $s->nopol ?: '-' }}</dd></div>
             @if ($ready)
-                <dt>Angkutan</dt><dd>{{ ($s->gate_transporter ?: $s->fwdnm) ?: '-' }}</dd>
-                <dt>Ekspedisi</dt><dd>{{ ($s->ekspedisinm ?? null) ?: '-' }}</dd>
-                <dt>Unit pemuat</dt><dd>{{ $s->gate_unit ?: '-' }}</dd>
+                <div><dt>Angkutan</dt><dd>{{ ($s->gate_transporter ?: $s->fwdnm) ?: '-' }}</dd></div>
+                <div><dt>Ekspedisi</dt><dd>{{ ($s->ekspedisinm ?? null) ?: '-' }}</dd></div>
+                <div><dt>Unit pemuat</dt><dd>{{ $s->gate_unit ?: '-' }}</dd></div>
                 @if ($truckTypeReady ?? false)
-                    <dt>Jenis truk</dt><dd>{{ ($s->gate_truck_type ?? null) ?: '-' }}</dd>
+                    <div><dt>Jenis truk</dt><dd>{{ ($s->gate_truck_type ?? null) ?: '-' }}</dd></div>
                 @endif
             @endif
-            <dt>Driver</dt><dd>{{ ($s->gate_driver ?? null) ?: '-' }}{{ ($s->gate_driver_hp ?? null) ? ' · ' . $s->gate_driver_hp : '' }}</dd>
+            <div><dt>Driver</dt><dd>{{ ($s->gate_driver ?? null) ?: '-' }}{{ ($s->gate_driver_hp ?? null) ? ' · ' . $s->gate_driver_hp : '' }}</dd></div>
             @if ($ready)
-                <dt>SIM</dt>
-                <dd>
-                    <span class="sg-mono">{{ $s->gate_sim_no ?: '-' }}</span>
-                    @if ($s->gate_sim_exp)
-                        · s/d {{ \Carbon\Carbon::parse($s->gate_sim_exp)->isoFormat('D MMM YYYY') }}
-                    @endif
-                </dd>
-                <dt>Identitas</dt>
-                <dd data-gallery>
-                    @if ($s->gate_foto_id)
-                        <a class="sg-thumb sg-thumb--id" href="{{ $media($s->gate_foto_id) }}" target="_blank" rel="noopener" data-lightbox><img src="{{ $media($s->gate_foto_id) }}" alt="Foto identitas driver" loading="lazy"></a>
-                    @else
-                        -
-                    @endif
-                </dd>
-            @endif
-            @if ($s->arrive_guard_nrk)
-                {{-- security yang menyatakan container datang (tombol Catat jam tiba) --}}
-                <dt>Pencatat jam tiba</dt>
-                <dd>@include('menu.exim-export.security.partials.person-view', ['p' => $s->arrive_guard ?: ['karid' => $s->arrive_guard_nrk],
-                    'sub' => $s->arrive_at ? 'Jam tiba ' . $s->arrive_at->isoFormat('HH:mm, D MMM') : null])</dd>
-            @endif
-            @if ($inGuardsReady ?? false)
-                <dt>Petugas security</dt>
-                <dd>
-                    @if ($s->in_guards)
-                        <ol class="sg-people__view">
-                            @foreach ($s->in_guards as $p)
-                                <li>@include('menu.exim-export.security.partials.person-view', ['p' => $p])</li>
-                            @endforeach
-                        </ol>
-                    @else
-                        -
-                    @endif
-                </dd>
-            @endif
-            @if ($ready)
-                <dt>Bukti</dt>
-                @php $sides = count(array_filter(array_intersect_key($s->cont_photos, $contSlots))); @endphp
-                <dd>Container {{ $s->cont_photos['lama'] && !$sides ? count($s->cont_photos['lama']) . ' foto' : $sides . '/' . count($contSlots) . ' sisi' }} · Video {{ $s->gate_video ? '✓' : '–' }}</dd>
+                <div>
+                    <dt>SIM</dt>
+                    <dd>
+                        <span class="sg-mono">{{ $s->gate_sim_no ?: '-' }}</span>
+                        @if ($s->gate_sim_exp)
+                            · s/d {{ \Carbon\Carbon::parse($s->gate_sim_exp)->isoFormat('D MMM YYYY') }}
+                        @endif
+                    </dd>
+                </div>
+                <div>
+                    <dt>Bukti</dt>
+                    @php $sides = count(array_filter(array_intersect_key($s->cont_photos, $contSlots))); @endphp
+                    <dd>Container {{ $s->cont_photos['lama'] && !$sides ? count($s->cont_photos['lama']) . ' foto' : $sides . '/' . count($contSlots) . ' sisi' }} · Video {{ $s->gate_video ? '✓' : '–' }}</dd>
+                </div>
+                <div class="is-wide">
+                    <dt>Identitas driver</dt>
+                    <dd data-gallery>
+                        @if ($s->gate_foto_id)
+                            <a class="sg-thumb sg-thumb--id" href="{{ $media($s->gate_foto_id) }}" target="_blank" rel="noopener" data-lightbox><img src="{{ $media($s->gate_foto_id) }}" alt="Foto identitas driver" loading="lazy"></a>
+                        @else
+                            -
+                        @endif
+                    </dd>
+                </div>
             @endif
         </dl>
+        @include('menu.exim-export.security.partials.op-po')
         <div class="sg-docs">
             <span class="sg-label">Dokumen</span>
             <div class="sg-row">
@@ -226,7 +229,6 @@
         </div>
     </section>
 
-    @include('menu.exim-export.security.partials.trip')
 
     @if ($s->answers)
         <section class="sg-section">

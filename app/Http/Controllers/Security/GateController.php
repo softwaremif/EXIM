@@ -441,6 +441,7 @@ class GateController extends Controller
             $selected->arrive_guard = $selected->arrive_guard_nrk ? ($this->guardList([$selected->arrive_guard_nrk])[0] ?? null) : null;
             $selected->stuffing = $doorsReady && $selected->arrived_at ? $this->stuffingState($selected) : null;
             $this->stuffingInfo($selected);
+            $selected->op_po = $this->opPoList($selected);   // rincian OP / PO (partials/op-po)
             $selected->people_foto = $this->selectedPeoplePhotos($selected);   // foto petugas di daftar / slot (person-avatar)
             $selected->editor = !empty($selected->gate_edit_userpk)
                 ? DB::connection('mysql_akses')->table('user')->where('userpk', $selected->gate_edit_userpk)->value('login')
@@ -2316,6 +2317,25 @@ class GateController extends Controller
             }
             $c->escort = (object) ['karid' => $c->gate_escort_nrk, 'nama' => $c->gate_escort, 'depnm' => $depnm];
         }
+    }
+
+    /**
+     * Rincian OP / PO (tab Container / Truk & Ringkasan), sama dengan expand list Shipment Plan
+     * (ShipplanController::poDetailForExports) tanpa kolom INV No & PEB No. Truk LCL gabungan: semua SP.
+     */
+    protected function opPoList($c): array
+    {
+        $sps = $c->members->count() > 1 ? $c->members : collect([$c]);
+        try {
+            $byExport = app(\App\Http\Controllers\Shipplan\ShipplanController::class)->poDetailForExports($sps->pluck('exportpk')->all());
+        } catch (\Throwable $e) {
+            report($e);
+            return [];
+        }
+        return $sps->flatMap(fn($sp) => collect($byExport[(int) $sp->exportpk] ?? [])->map(function ($po) use ($sp) {
+            $po->idship = $sp->idship;
+            return $po;
+        }))->values()->all();
     }
 
     // tanda tangan dari canvas (data URL PNG), satu per penanda tangan di SIGNERS. Yang tidak dikirim tetap

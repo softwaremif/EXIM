@@ -12,20 +12,52 @@
     .ck-prog .p-scan { background: var(--info); opacity: .55; }
     .ck-prog-text { display: flex; justify-content: space-between; font-size: 13px; color: var(--ink-muted); }
     .ck-prog-text b { color: var(--ink); }
-    .ck-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
-    .ck-stat { border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); background: var(--surface-raised); text-align: left; cursor: pointer; font: inherit; color: inherit; min-height: var(--touch-min); }
-    .ck-stat b { display: block; font: 700 22px/28px var(--font-sans); }
-    .ck-stat span { font-size: 12px; color: var(--ink-muted); }
+    /* ringkasan: persen besar + progress */
+    .ck-sum { display: flex; align-items: center; gap: var(--space-3); }
+    .ck-sum__pct { flex: none; display: flex; flex-direction: column; align-items: flex-start; min-width: 76px; }
+    .ck-sum__pct b { font: 800 30px/34px var(--font-sans); color: var(--ink); font-variant-numeric: tabular-nums; }
+    .ck-sum__pct b:empty::before { content: '–'; color: var(--ink-muted); }
+    .ck-sum__pct span { font-size: 11.5px; line-height: 15px; color: var(--ink-muted); }
+    .ck-sum__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    /* langkah berikutnya (diisi JS dari status carton) */
+    .ck-next { display: flex; align-items: flex-start; gap: var(--space-2); padding: 10px var(--space-3); border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--surface-sunken); }
+    .ck-next .sg-icon { flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--ink-muted); }
+    .ck-next strong { display: block; font: 700 14.5px/20px var(--font-sans); color: var(--ink); }
+    .ck-next span { display: block; font-size: 13px; line-height: 18px; color: var(--ink-muted); }
+    .ck-next.is-info { background: var(--info-soft); border-color: transparent; } .ck-next.is-info .sg-icon, .ck-next.is-info strong { color: var(--info); }
+    .ck-next.is-ok { background: var(--ok-soft); border-color: transparent; } .ck-next.is-ok .sg-icon, .ck-next.is-ok strong { color: var(--ok); }
+    /* alur status carton 1 -> 2 -> 3: satu panel dibagi 3 kolom (tanpa garis warna di tepi), tombol membuka modal di tab status itu */
+    .ck-stats { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-raised); overflow: hidden; }
+    .ck-stats li { display: flex; min-width: 0; }
+    .ck-stats li + li { border-left: 1px solid var(--line); }
+    .ck-stat { flex: 1; display: flex; flex-direction: column; gap: 2px; border: 0; padding: 12px 14px; background: transparent; text-align: left; cursor: pointer; font: inherit; color: inherit; min-height: var(--touch-min); min-width: 0; transition: background .15s; }
+    .ck-stat:hover { background: var(--surface-sunken); }
+    .ck-stat:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+    .ck-stat__step { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/16px var(--font-sans); color: var(--ink-muted); }
+    .ck-stat__step i { width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); font-size: 0; }
+    .ck-stat b { display: block; margin-top: 2px; font: 700 26px/32px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--ink); }
+    .ck-stat__label { font: 600 13.5px/18px var(--font-sans); color: var(--ink); }
+    .ck-stat small { font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+    .ck-stat.is-scan .ck-stat__step i { background: var(--info); }
     .ck-stat.is-scan b { color: var(--info); }
+    .ck-stat.is-ok .ck-stat__step i { background: var(--ok); }
     .ck-stat.is-ok b { color: var(--ok); }
+    @media (max-width: 420px) { .ck-stat small { display: none; } .ck-stat { padding: 10px; } .ck-stat b { font-size: 22px; line-height: 28px; } }
 
     /* ---------- modal full layar ---------- */
-    .ck-modal { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--surface); }
-    .ck-head { padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-3) var(--space-2); background: var(--surface-raised); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--space-2); }
+    .ck-modal { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--surface);
+        /* isi selebar maks 1320px di tengah (layar lebar); cadangan: seluruh modal bisa di-scroll kalau kepala terlalu tinggi */
+        --ck-pad: max(var(--space-3), calc((100% - 1320px) / 2)); overflow-y: auto; overscroll-behavior: contain; }
+    .ck-head { flex: none; padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--ck-pad) var(--space-3); background: var(--surface-raised); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--space-2); }
     .ck-head__row { display: flex; align-items: center; gap: var(--space-1); }
     .ck-head__title { flex: 1; min-width: 0; margin: 0; font: 600 17px/22px var(--font-sans); }
     .ck-head__title small { display: block; font: 400 13px/18px var(--font-mono); color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .ck-head__meta { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--ink-muted); }
+    .ck-head__meta { flex: none; display: flex; gap: var(--space-3); font-size: 12.5px; color: var(--ink-muted); white-space: nowrap; }
+    .ck-head__prog { display: flex; align-items: center; gap: var(--space-3); }
+    .ck-head__prog .ck-prog { flex: 1; min-width: 80px; height: 8px; }
+    .ck-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+    .ck-toolbar .ck-tools { flex: 1 1 380px; min-width: 0; }
+    .ck-toolbar .ck-filters { flex: 0 1 auto; min-width: 0; max-width: 100%; }
     .ck-head__meta b { color: var(--ink); }
     .ck-spin .sg-icon { animation: ck-spin 0.8s linear infinite; }
     @keyframes ck-spin { to { transform: rotate(360deg); } }
@@ -34,15 +66,17 @@
     .ck-search input { width: 100%; min-height: 44px; padding: 0 var(--space-3) 0 40px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface); color: var(--ink); font: 400 16px/20px var(--font-sans); }
     .ck-search .sg-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--ink-muted); }
     /* ringkasan shipment di bawah judul */
-    .ck-ship { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-2) var(--space-4); margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-sunken); }
-    .ck-ship div { min-width: 0; }
-    .ck-ship dt { font: 500 11.5px/16px var(--font-sans); color: var(--ink-muted); }
-    .ck-ship dd { margin: 0; font: 600 14px/20px var(--font-sans); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* info shipment: semua terlihat (turun baris); HP: satu baris geser dengan ujung kanan memudar sebagai tanda */
+    .ck-ship { display: flex; flex-wrap: wrap; gap: 6px var(--space-4); margin: 0; padding: 0; }
+    .ck-ship div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+    .ck-ship dt { flex: none; font: 500 12.5px/20px var(--font-sans); color: var(--ink-muted); }
+    .ck-ship dt::after { content: ':'; }
+    .ck-ship dd { margin: 0; max-width: 280px; font: 600 14px/20px var(--font-sans); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ck-ship dd.sg-mono { font-family: var(--font-mono); }
     @media (max-width: 599px) {
-        /* HP: satu baris yang bisa digeser */
-        .ck-ship { grid-auto-flow: column; grid-auto-columns: max-content; grid-template-columns: none; overflow-x: auto; scrollbar-width: none; }
+        .ck-ship { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 28px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
         .ck-ship::-webkit-scrollbar { display: none; }
+        .ck-ship div { flex: none; }
         .ck-ship dd { max-width: 60vw; }
     }
     /* filter: status (kiri) + MIF (kanan) dalam SATU baris; di layar sempit bisa digeser */
@@ -61,10 +95,10 @@
     .ck-tab b { margin-left: 4px; color: var(--ink); }
     .ck-tab.is-on { background: var(--ink); color: var(--surface-raised); }
     .ck-tab.is-on b { color: var(--surface-raised); }
-    .ck-body { flex: 1; overflow-y: auto; padding: var(--space-3); -webkit-overflow-scrolling: touch; }
-    .ck-alert { margin: var(--space-2) var(--space-3) 0; }
+    .ck-body { flex: 1 1 0; min-height: 260px; overflow-y: auto; padding: var(--space-3) var(--ck-pad); -webkit-overflow-scrolling: touch; }
+    .ck-alert { flex: none; margin: var(--space-2) var(--ck-pad) 0; }
     /* hasil scan barcode carton */
-    .ck-scanmsg { display: flex; align-items: center; gap: var(--space-2); padding: 10px var(--space-3); font: 600 14px/20px var(--font-sans); border-bottom: 1px solid var(--line); background: var(--surface-sunken); color: var(--ink-muted); }
+    .ck-scanmsg { flex: none; display: flex; align-items: center; gap: var(--space-2); padding: 10px var(--space-3); font: 600 14px/20px var(--font-sans); padding-inline: var(--ck-pad); border-bottom: 1px solid var(--line); background: var(--surface-sunken); color: var(--ink-muted); }
     .ck-scanmsg .sg-icon { width: 20px; height: 20px; flex: none; }
     .ck-scanmsg.is-ok { background: var(--ok-soft); color: var(--ok); }
     .ck-scanmsg.is-err { background: var(--danger-soft, #fde8e8); color: var(--danger, #b91c1c); }
@@ -95,7 +129,7 @@
     .st-locked .ck-mark, .st-old .ck-mark { cursor: default; }
     @media (max-width: 359px) { .ck-grid { grid-template-columns: 1fr; } }
     /* kelompok OP / PO / POref (sama dengan daftar carton menu Shipment Packing List), menempel saat discroll */
-    .ck-group { grid-column: 1 / -1; position: sticky; top: calc(-1 * var(--space-3)); z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-1) calc(-1 * var(--space-3)) 0; padding: 7px var(--space-3); background: var(--surface-sunken); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 12.5px; line-height: 17px; }
+    .ck-group { grid-column: 1 / -1; position: sticky; top: calc(-1 * var(--space-3)); z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-1) calc(-1 * var(--ck-pad)) 0; padding: 7px var(--ck-pad); background: var(--surface-sunken); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 12.5px; line-height: 17px; }
     .ck-group:first-child { margin-top: calc(-1 * var(--space-3)); border-top: 0; }
     .ck-group__title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-muted); }
     .ck-group__title b { color: var(--ink); font-family: var(--font-mono); font-weight: 600; }
@@ -115,7 +149,7 @@
     .ck-tile__tb { color: #a855f7; font-weight: 700; }
     .ck-empty { text-align: center; color: var(--ink-muted); padding: var(--space-8) var(--space-4); grid-column: 1 / -1; }
 
-    .ck-foot { padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom)); background: var(--surface-raised); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--space-2); }
+    .ck-foot { flex: none; padding: var(--space-2) var(--ck-pad) calc(var(--space-2) + env(safe-area-inset-bottom)); background: var(--surface-raised); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--space-2); }
     /* mode pilih (centang massal) */
     .ck-tools .sg-btn[aria-pressed="true"] { background: var(--ink); color: var(--surface-raised); border-color: var(--ink); }
     .ck-modal.is-select .ck-tile { cursor: pointer; }
@@ -159,9 +193,31 @@
     .ck-size.is-miss { border-color: var(--signal); background: var(--signal-soft); }
     .ck-miss { color: var(--signal-ink); font-weight: 700; }
     /* dalam perjalanan pindah MIF (partials/cartons-transit) */
-    .ck-card .ck-transit { margin-bottom: var(--space-3); }
-    .ck-modal .ck-transit { margin: 0 var(--space-4) var(--space-2); }
-    .ck-transit__act { margin-top: var(--space-2); }
+    .ck-transit { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); border-radius: 12px; background: var(--warn-soft); color: var(--ink); }
+    /* di modal: bagian atas area carton (ikut scroll), rute & langkah berdampingan di layar lebar */
+    .ck-body > .ck-transit { margin-bottom: var(--space-3); }
+    @media (min-width: 900px) {
+        .ck-body > .ck-transit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; column-gap: var(--space-4); }
+        .ck-body > .ck-transit > .ck-transit__head, .ck-body > .ck-transit > .ck-route { grid-column: 1; }
+        .ck-body > .ck-transit > .ck-transit__steps, .ck-body > .ck-transit > .ck-transit__wait { grid-column: 2; grid-row: 1 / span 2; }
+        .ck-body > .ck-transit > [data-ck-receive] { grid-column: 2; }
+    }
+    .ck-transit__head { display: flex; align-items: flex-start; gap: var(--space-2); }
+    .ck-transit__head .sg-icon { flex: none; width: 24px; height: 24px; color: var(--warn); }
+    .ck-transit__head strong { display: block; font: 700 15px/20px var(--font-sans); }
+    .ck-transit__head span { display: block; font-size: 13px; line-height: 18px; color: var(--ink-muted); }
+    .ck-route { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-raised); }
+    .ck-route__pt { flex: none; display: flex; flex-direction: column; min-width: 0; }
+    .ck-route__pt small { font: 600 11px/14px var(--font-sans); color: var(--ink-muted); text-transform: uppercase; letter-spacing: .03em; }
+    .ck-route__pt b { font: 800 18px/24px var(--font-sans); }
+    .ck-route__pt em { font-style: normal; font-size: 12px; line-height: 16px; color: var(--ink-muted); white-space: nowrap; }
+    .ck-route__pt.is-to { text-align: right; align-items: flex-end; }
+    .ck-route__pt.is-to em { color: var(--warn); font-weight: 600; }
+    .ck-route__line { flex: 1; position: relative; height: 24px; min-width: 40px; }
+    .ck-route__line::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px dashed var(--warn); }
+    .ck-route__line .sg-icon { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 22px; height: 22px; padding: 1px; background: var(--surface-raised); color: var(--warn); }
+    .ck-transit__steps { margin: 0; padding-left: 20px; font-size: 13.5px; line-height: 20px; }
+    .ck-transit__wait { margin: 0; font-size: 13.5px; line-height: 20px; }
 </style>
 
 @php
@@ -199,14 +255,34 @@
         @if ($ckTransit)
             @include('menu.exim-export.security.partials.cartons-transit')
         @endif
-        <div class="ck-prog" aria-hidden="true"><i class="p-ok" data-prog-ok style="width:0"></i><i class="p-scan" data-prog-scan style="width:0"></i></div>
-        <div class="ck-prog-text"><span data-prog-text>Memuat carton...</span><span data-prog-pct></span></div>
-        <div class="ck-mifbar" data-mifbar hidden></div>
-        <div class="ck-stats">
-            <button type="button" class="ck-stat" data-open="pending"><b data-n="pending">-</b><span>Belum di-scan stuffing</span></button>
-            <button type="button" class="ck-stat is-scan" data-open="scanned"><b data-n="scanned">-</b><span>Siap dicentang</span></button>
-            <button type="button" class="ck-stat is-ok" data-open="checked"><b data-n="checked">-</b><span>Sudah dicentang</span></button>
+        <div class="ck-sum">
+            <div class="ck-sum__pct"><b data-prog-pct></b><span>carton masuk</span></div>
+            <div class="ck-sum__main">
+                <div class="ck-prog" aria-hidden="true"><i class="p-ok" data-prog-ok style="width:0"></i><i class="p-scan" data-prog-scan style="width:0"></i></div>
+                <div class="ck-prog-text"><span data-prog-text>Memuat carton...</span></div>
+            </div>
         </div>
+        {{-- langkah berikutnya untuk security (render() di bawah) --}}
+        <div class="ck-next" data-next hidden>
+            @include('menu.exim-export.security.partials.icon', ['name' => 'check'])
+            <div><strong data-next-title></strong><span data-next-sub></span></div>
+        </div>
+        <div class="ck-mifbar" data-mifbar hidden></div>
+        {{-- alur carton: di-scan tim stuffing -> dicentang security -> masuk container --}}
+        <ol class="ck-stats" aria-label="Status carton">
+            <li><button type="button" class="ck-stat" data-open="pending">
+                <span class="ck-stat__step"><i>1</i>Langkah 1 · Stuffing</span><b data-n="pending">-</b>
+                <span class="ck-stat__label">Belum di-scan</span><small>Menunggu tim stuffing</small>
+            </button></li>
+            <li><button type="button" class="ck-stat is-scan" data-open="scanned">
+                <span class="ck-stat__step"><i>2</i>Langkah 2 · Security</span><b data-n="scanned">-</b>
+                <span class="ck-stat__label">Siap dicentang</span><small>Perlu dicentang security</small>
+            </button></li>
+            <li><button type="button" class="ck-stat is-ok" data-open="checked">
+                <span class="ck-stat__step"><i>3</i>Langkah 3 · Selesai</span><b data-n="checked">-</b>
+                <span class="ck-stat__label">Sudah masuk</span><small>Sudah dicentang</small>
+            </button></li>
+        </ol>
         <div class="sg-alert sg-alert--danger" id="ckCardAlert" role="alert" hidden>
             @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])<div data-msg></div>
         </div>
@@ -247,8 +323,11 @@
                 <div><dt>{{ $row[0] }}</dt><dd class="{{ $row[2] ? 'sg-mono' : '' }}" title="{{ $row[3] ?? $row[1] }}">{{ $row[1] }}</dd></div>
             @endforeach
         </dl>
-        <div class="ck-prog" aria-hidden="true"><i class="p-ok" data-prog-ok style="width:0"></i><i class="p-scan" data-prog-scan style="width:0"></i></div>
-        <div class="ck-head__meta"><span data-prog-text></span><span data-sync></span></div>
+        <div class="ck-head__prog">
+            <div class="ck-prog" aria-hidden="true"><i class="p-ok" data-prog-ok style="width:0"></i><i class="p-scan" data-prog-scan style="width:0"></i></div>
+            <div class="ck-head__meta"><span data-prog-text></span><span data-sync></span></div>
+        </div>
+        <div class="ck-toolbar">
         <div class="ck-tools">
             <div class="ck-search">
                 @include('menu.exim-export.security.partials.icon', ['name' => 'search'])
@@ -260,17 +339,21 @@
             <div class="ck-tabs" id="ckTabs" role="tablist" aria-label="Status carton"></div>
             <div class="ck-seg" id="ckMifTabs" role="group" aria-label="Filter MIF" hidden></div>
         </div>
+        </div>
     </div>
     <div class="ck-scanmsg" id="ckScanMsg" role="status" aria-live="assertive">
-        @include('menu.exim-export.security.partials.icon', ['name' => 'qr'])<span data-msg>Scan barcode carton dengan scanner untuk centang langsung.</span>
+        @include('menu.exim-export.security.partials.icon', ['name' => 'qr'])<span data-msg>{{ $ckTransit ? 'Scan & centang dikunci selama perjalanan. Data carton tetap bisa dilihat.' : 'Scan barcode carton untuk centang langsung, atau ketuk lingkaran di pojok carton.' }}</span>
     </div>
-    @if ($ckTransit)
-        @include('menu.exim-export.security.partials.cartons-transit')
-    @endif
     <div class="sg-alert sg-alert--danger ck-alert" id="ckAlert" role="alert" hidden>
         @include('menu.exim-export.security.partials.icon', ['name' => 'warn'])<div data-msg></div>
     </div>
-    <div class="ck-body" id="ckBody"><div class="ck-grid" id="ckGrid"></div></div>
+    {{-- kotak perjalanan pindah MIF di dalam area carton supaya ikut scroll (tombol Terima kedatangan selalu terjangkau) --}}
+    <div class="ck-body" id="ckBody">
+        @if ($ckTransit)
+            @include('menu.exim-export.security.partials.cartons-transit')
+        @endif
+        <div class="ck-grid" id="ckGrid"></div>
+    </div>
     <div class="ck-foot">
         <button type="button" class="sg-btn sg-btn--primary sg-btn--lg sg-btn--block" id="ckAll" hidden></button>
         <div class="ck-selbar" id="ckSelBar" hidden>
@@ -287,7 +370,7 @@
         <div class="ck-legend">
             <span><i style="background:var(--surface-sunken);border-color:var(--line-strong);border-style:dashed"></i>Belum di-scan stuffing</span>
             <span><i style="background:var(--info-soft);border-color:var(--info)"></i>Siap dicentang</span>
-            <span><i style="background:var(--ok-soft);border-color:var(--ok)"></i>Sudah dicentang</span>
+            <span><i style="background:var(--ok-soft);border-color:var(--ok)"></i>Sudah masuk (dicentang)</span>
         </div>
     </div>
 </div>
@@ -317,9 +400,9 @@
     const dt = t => t ? String(t).slice(8, 10) + '/' + String(t).slice(5, 7) + ' ' + time(t) : '-';
     const CHECK_ICON = '<svg class="sg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
     const DONE = ['checked', 'locked', 'old'];
-    const STATE = { scanned: 'Siap dicentang', pending: 'Belum di-scan stuffing', checked: 'Sudah dicentang', locked: 'Dicentang · terkunci', old: 'Sudah masuk (data lama)' };
+    const STATE = { scanned: 'Siap dicentang', pending: 'Belum di-scan stuffing', checked: 'Sudah masuk', locked: 'Sudah masuk · terkunci', old: 'Sudah masuk (data lama)' };
     // [key, label, warna titik] -- warna sama dengan tile & keterangan di bawah
-    const TABS = [['pending', 'Belum di-scan', 'var(--line-strong)'], ['scanned', 'Siap dicentang', 'var(--info)'], ['checked', 'Sudah dicentang', 'var(--ok)'], ['all', 'Semua', '']];
+    const TABS = [['pending', 'Belum di-scan', 'var(--line-strong)'], ['scanned', 'Siap dicentang', 'var(--info)'], ['checked', 'Sudah masuk', 'var(--ok)'], ['all', 'Semua', '']];
     let mifFilter = ''; // '' = semua MIF
     let data = null, tab = 'scanned', busy = false, loadingP = null, syncedAt = null, lastErr = '', lastMsg = '';
     let selectMode = false, lastRows = [];
@@ -391,6 +474,7 @@
         document.querySelectorAll('[data-prog-text]').forEach(el => el.innerHTML = n.all
             ? `<b>${n.checked}</b> / ${n.all} carton masuk container` : 'Belum ada carton di container ini.');
         sec.querySelector('[data-prog-pct]').textContent = n.all ? Math.round(n.checked / n.all * 100) + '%' : '';
+        renderNext(n, locked);
         sec.querySelectorAll('[data-n]').forEach(el => el.textContent = n[el.dataset.n]);
         const mifs = data.mifs || [];
         const bar = sec.querySelector('[data-mifbar]');
@@ -404,6 +488,38 @@
         sec.querySelector('[data-open-label]').textContent = data.transit ? 'Lihat carton (terkunci, dalam perjalanan)'
             : locked ? 'Lihat centang carton' : (n.scanned ? `Buka centang carton (${n.scanned} siap)` : 'Buka centang carton');
         if (!modal.hidden) renderGrid();
+    }
+
+    // langkah berikutnya untuk security, dari status carton (perjalanan pindah MIF: kotak cartons-transit)
+    function renderNext(n, locked) {
+        const box = sec.querySelector('[data-next]');
+        let kind = '', title = '', sub = '';
+        if (data.transit) {
+            box.hidden = true;
+            return;
+        } else if (!n.all) {
+            title = 'Belum ada carton di container ini';
+            sub = 'Carton muncul di sini setelah dimuat ke container ini.';
+        } else if (n.checked === n.all) {
+            kind = 'ok';
+            title = 'Semua carton sudah masuk container';
+            sub = `${n.all} carton sudah dicentang security.`;
+        } else if (locked) {
+            title = 'Centang carton terkunci';
+            sub = 'Container sudah tercatat keluar. Perubahan centang lewat menu Edit.';
+        } else if (n.scanned) {
+            kind = 'info';
+            title = `${n.scanned} carton siap dicentang`;
+            sub = 'Buka centang carton, lalu scan barcode atau ketuk carton yang sudah masuk container.'
+                + (n.pending ? ` ${n.pending} carton lain masih menunggu scan tim stuffing.` : '');
+        } else {
+            title = 'Menunggu tim stuffing';
+            sub = `${n.pending} carton belum di-scan tim stuffing. Carton bisa dicentang setelah di-scan.`;
+        }
+        box.className = 'ck-next' + (kind ? ' is-' + kind : '');
+        box.querySelector('[data-next-title]').textContent = title;
+        box.querySelector('[data-next-sub]').textContent = sub;
+        box.hidden = false;
     }
 
     function renderGrid() {

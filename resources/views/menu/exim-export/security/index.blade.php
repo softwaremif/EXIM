@@ -26,6 +26,8 @@
         try { if (localStorage.getItem('sg-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
         // daftar container disembunyikan (tablet / layar lebar), disimpan per perangkat
         try { if (localStorage.getItem('sg-list') === 'closed') document.documentElement.classList.add('sg-list-closed'); } catch (e) {}
+        // daftar diperlebar (tombol di samping pencarian): hanya selama tab ini dan sampai kartu container diklik
+        try { if (sessionStorage.getItem('sg-list-wide') === '1') document.documentElement.classList.add('sg-list-wide'); } catch (e) {}
         // halaman yang disiapkan di latar (prerender, lihat speculationrules) tapi baru dibuka > 20 detik kemudian: muat ulang
         // supaya data container tidak basi
         if (document.prerendering) {
@@ -40,8 +42,12 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+    {{-- Bootstrap 5.3 (lokal) sebagai dasar; security-gate.css = komponen sg-; security-gate-bs.css = jembatan token sg- ke
+         variabel Bootstrap + tampilan baru (tahap 1: daftar & kartu truk) --}}
+    <link rel="stylesheet" href="{{ asset('public/bootstrap-5.3.2-dist/css/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('public/css/security-gate.css') }}?v={{ filemtime(public_path('css/security-gate.css')) }}">
-    {{-- layar penuh menetap antar halaman (mode kiosk tablet security) --}}
+    <link rel="stylesheet" href="{{ asset('public/css/security-gate-bs.css') }}?v={{ filemtime(public_path('css/security-gate-bs.css')) }}">
+    {{-- layar penuh dimatikan: skrip hanya membersihkan pilihan layar penuh lama di perangkat --}}
     <script src="{{ asset('public/js/security-fullscreen.js') }}?v={{ filemtime(public_path('js/security-fullscreen.js')) }}"></script>
 </head>
 <body>
@@ -83,7 +89,7 @@
             <span data-copy-icon="off" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'download-off'])</span>
         </button>
         {{-- suara dialog konfirmasi / alert, disimpan per perangkat (dialogSound di bawah) --}}
-        {{-- tombol suara & layar penuh disembunyikan dari header (security-gate.css .sg-appbar__hidden); fungsinya tetap --}}
+        {{-- tombol suara disembunyikan dari header (security-gate.css .sg-appbar__hidden); fungsinya tetap --}}
         <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon sg-appbar__hidden" id="btnSound" aria-pressed="true" aria-label="Matikan suara dialog" title="Suara dialog: nyala">
             <span data-sound-icon="on">@include('menu.exim-export.security.partials.icon', ['name' => 'sound'])</span>
             <span data-sound-icon="off" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'mute'])</span>
@@ -92,17 +98,20 @@
             <span data-theme-icon="moon">@include('menu.exim-export.security.partials.icon', ['name' => 'moon'])</span>
             <span data-theme-icon="sun" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'sun'])</span>
         </button>
-        {{-- disembunyikan JS kalau browser tidak mendukung layar penuh (mis. Safari iPhone) --}}
-        <button type="button" class="sg-btn sg-btn--ghost sg-btn--icon sg-appbar__hidden" id="btnFullscreen" aria-label="Layar penuh" title="Layar penuh" aria-pressed="false" hidden>
-            <span data-fs-icon="expand">@include('menu.exim-export.security.partials.icon', ['name' => 'expand'])</span>
-            <span data-fs-icon="shrink" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'shrink'])</span>
-        </button>
         <a class="sg-btn sg-btn--ghost sg-btn--icon" href="{{ route('security.gate.logout') }}" aria-label="Keluar">@include('menu.exim-export.security.partials.icon', ['name' => 'logout'])</a>
     </header>
 
     <div class="sg-split {{ $hasSel ? 'has-selection' : '' }}">
         {{-- Daftar container dari shipment plan --}}
         <div class="sg-split__list" id="sgList">
+            {{-- handle di tepi kanan daftar (tablet & layar lebar): perlebar daftar (detail disembunyikan) / kembali default;
+                 klik kartu = kembali ke tampilan default --}}
+            <div class="sg-wide-handle">
+                <button type="button" id="btnListWide" aria-pressed="false" aria-controls="sgList" aria-label="Perlebar daftar container" title="Perlebar daftar">
+                    <span data-wide-icon="expand">@include('menu.exim-export.security.partials.icon', ['name' => 'next'])</span>
+                    <span data-wide-icon="shrink" hidden>@include('menu.exim-export.security.partials.icon', ['name' => 'back'])</span>
+                </button>
+            </div>
             <div class="sg-main">
                 {{-- setelah Batalkan truk / container (partials/cancel): pesan dari server disimpan sementara di sessionStorage --}}
                 @if (request('cancelled'))
@@ -140,7 +149,7 @@
                         @endif
                         <label class="sg-search">
                             @include('menu.exim-export.security.partials.icon', ['name' => 'search'])
-                            <input type="search" name="q" value="{{ $q }}" placeholder="Cari no. container / pelat / shipment" aria-label="Cari container">
+                            <input type="search" class="form-control" name="q" value="{{ $q }}" placeholder="Cari no. container, pelat truk, atau shipment" aria-label="Cari container">
                         </label>
                     </form>
                 </div>
@@ -186,6 +195,7 @@
                     @include('menu.exim-export.security.partials.card', ['c' => $c])
                 @empty
                     <div class="sg-empty">
+                        @include('menu.exim-export.security.partials.icon', ['name' => 'truck'])
                         <strong>Tidak ada container</strong>
                         {{ $q !== '' ? 'Tidak ada yang cocok dengan "' . $q . '".' : 'Belum ada container ' . Str::lower($filters[$filter] ?? '') . ' dari shipment plan.' }}
                     </div>
@@ -881,6 +891,28 @@
         syncListBtn();
     };
     listBtn.addEventListener('click', () => setList(document.documentElement.classList.contains('sg-list-closed')));
+
+    // ---------- perlebar daftar container (kelas sg-list-wide di <html>, security-gate-bs.css); disimpan di sessionStorage,
+    // dilepas saat kartu container diklik supaya detail tampil dengan tata letak default
+    const wideBtn = document.getElementById('btnListWide');
+    const setWide = on => {
+        const root = document.documentElement;
+        root.classList.toggle('sg-list-wide', on);
+        if (on) root.classList.remove('sg-list-closed');
+        try { on ? sessionStorage.setItem('sg-list-wide', '1') : sessionStorage.removeItem('sg-list-wide'); } catch (e) {}
+        wideBtn.setAttribute('aria-pressed', String(on));
+        wideBtn.title = on ? 'Kembali ke tampilan default' : 'Perlebar daftar';
+        wideBtn.setAttribute('aria-label', on ? 'Kembali ke tampilan default' : 'Perlebar daftar container');
+        wideBtn.querySelector('[data-wide-icon="expand"]').hidden = on;
+        wideBtn.querySelector('[data-wide-icon="shrink"]').hidden = !on;
+        syncListBtn();
+    };
+    wideBtn.addEventListener('click', () => setWide(!document.documentElement.classList.contains('sg-list-wide')));
+    // klik kartu (link utama) -> tampilan default sebelum halaman detail dibuka
+    document.getElementById('sgList').addEventListener('click', e => {
+        if (e.target.closest('.sg-card__link, .sg-card__edit') && document.documentElement.classList.contains('sg-list-wide')) setWide(false);
+    }, true);
+    setWide(document.documentElement.classList.contains('sg-list-wide'));
     document.querySelectorAll('[data-list-open]').forEach(b => b.addEventListener('click', () => setList(true)));
     syncListBtn();
 
@@ -975,37 +1007,6 @@
         menu.classList.add('is-loading');
         closeMenus();
     });
-
-    // ---------- layar penuh (tombol di header); webkit untuk Safari iPad ----------
-    const fsBtn = document.getElementById('btnFullscreen');
-    const fsRoot = document.documentElement;
-    const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
-    const fsRequest = fsRoot.requestFullscreen || fsRoot.webkitRequestFullscreen;
-    const fsExit = document.exitFullscreen || document.webkitExitFullscreen;
-    // dibuka dari ikon layar utama (manifest display fullscreen/standalone) sudah penuh: tombol tidak perlu
-    const installed = window.matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone === true;
-    if (!installed && fsRequest && (document.fullscreenEnabled || document.webkitFullscreenEnabled)) {
-        fsBtn.hidden = false;
-        const syncFs = () => {
-            const on = !!fsElement();
-            fsBtn.querySelector('[data-fs-icon="expand"]').hidden = on;
-            fsBtn.querySelector('[data-fs-icon="shrink"]').hidden = !on;
-            fsBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-            fsBtn.setAttribute('aria-label', on ? 'Keluar layar penuh' : 'Layar penuh');
-            fsBtn.title = on ? 'Keluar layar penuh' : 'Layar penuh';
-        };
-        // layar penuh menetap: setelah dinyalakan, pindah halaman cukup sentuh layar sekali (security-fullscreen.js);
-        // mati hanya lewat tombol ini
-        fsBtn.addEventListener('click', async () => {
-            try {
-                if (fsElement()) window.SgFullscreen.off(); else await window.SgFullscreen.on();
-            } catch (e) {}
-            syncFs();
-        });
-        document.addEventListener('fullscreenchange', syncFs);
-        document.addEventListener('webkitfullscreenchange', syncFs);
-        syncFs();
-    }
 
     // ---------- offline ----------
     const offline = document.getElementById('offlineAlert');

@@ -173,6 +173,36 @@ class ShipplanController extends Controller
         ]);
     }
 
+    /**
+     * Rincian OP / PO per shipment, sama dengan baris expand list Shipment Plan (getListExportGrouped + addStuffingToRows):
+     * OP, PO/Style, POref, buyer per PO, foto order, qty order, qty load, buyer ex-factory (po_gac), factory (mif),
+     * carton plan / di-load / stuffing. Tanpa filter user (dipakai Security Gate, GateController::opPoList).
+     * Hasil: [exportpk => [baris PO, ...]].
+     */
+    public function poDetailForExports(array $exportpks): array
+    {
+        $exportpks = array_values(array_unique(array_filter(array_map('intval', $exportpks))));
+        if (!$exportpks) {
+            return [];
+        }
+        $rows = $this->baseExportQuery()->whereIn('export.exportpk', $exportpks)->orderBy('poexport.poexportpk')->get();
+        if ($rows->isEmpty()) {
+            return [];
+        }
+        $rows = $this->enrichExportRows($rows);
+        $this->addOrderImageToRows($rows);
+        $this->addPoBuyerToRows($rows);
+        $plan = StuffingProgress::planForExports(collect($exportpks));
+        foreach ($rows as $po) {
+            $x = $plan->get((int) $po->exportpk, [])['pos'][$po->poexportpk] ?? ['plan' => 0, 'loaded' => 0, 'stuffed' => 0, 'pcs' => 0];
+            $po->ctn_plan = $x['plan'];
+            $po->ctn_load = $x['loaded'];
+            $po->ctn_stuffed = $x['stuffed'];
+            $po->pcs_load = $x['pcs'] ?? 0;
+        }
+        return $rows->groupBy('exportpk')->map(fn($g) => $g->values()->all())->all();
+    }
+
     // tanda "Satu truk (LCL)" di list: SP lain yang digabung ke truk yang sama (cont.gate_trip), lihat truckSave
     private function addTruckToRows($rows): void
     {

@@ -20,8 +20,11 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+    {{-- Bootstrap 5.3 lokal + komponen sg- + kalender + jembatan/tampilan baru (security-gate-bs.css) --}}
+    <link rel="stylesheet" href="{{ asset('public/bootstrap-5.3.2-dist/css/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('public/css/security-gate.css') }}?v={{ filemtime(public_path('css/security-gate.css')) }}">
     <link rel="stylesheet" href="{{ asset('public/css/security-calendar.css') }}?v={{ filemtime(public_path('css/security-calendar.css')) }}">
+    <link rel="stylesheet" href="{{ asset('public/css/security-gate-bs.css') }}?v={{ filemtime(public_path('css/security-gate-bs.css')) }}">
     @unless ($embed ?? false)
         <script src="{{ asset('public/js/security-fullscreen.js') }}?v={{ filemtime(public_path('js/security-fullscreen.js')) }}"></script>
     @endunless

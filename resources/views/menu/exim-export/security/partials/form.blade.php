@@ -35,7 +35,7 @@
 <ol class="sg-stepper" id="gateStepper" role="tablist" aria-label="Bagian form">
     @foreach ($tabs as $tab => $label)
         <li class="sg-step {{ $tab === 'container' ? 'is-done' : ($stageState[$tab] ?? '') }}" data-tab="{{ $tab }}" @if (!in_array($tab, ['container', 'load'], true)) data-step="{{ $tab }}" @endif>
-            <a class="sg-step__label" href="#panel-{{ $tab }}" role="tab" aria-controls="panel-{{ $tab }}">{{ $loop->iteration }}. {{ $label }}</a>
+            <a class="sg-step__label" href="#panel-{{ $tab }}" role="tab" aria-controls="panel-{{ $tab }}"><span class="sg-step__no">{{ $loop->iteration }}<span class="visually-hidden">.</span></span> <span class="sg-step__text">{{ $label }}</span></a>
         </li>
     @endforeach
 </ol>
@@ -73,9 +73,12 @@
     @if (!$editing && ($arriveReady ?? false))
         <section class="sg-section sg-arrive" id="secArrive" data-url="{{ route('security.gate.arrive', $s->contpk) }}">
             <div class="sg-arrive__head">
-                @include('menu.exim-export.security.partials.icon', ['name' => 'clock'])
-                <div>
-                    <h2 class="sg-section__title">Jam tiba aktual</h2>
+                <span class="sg-arrive__icon">@include('menu.exim-export.security.partials.icon', ['name' => 'clock'])</span>
+                <div class="sg-arrive__intro">
+                    <h2 class="sg-section__title">Jam tiba aktual
+                        {{-- pil status ikut blok [data-arrive-done] (dibuka skrip setelah tercatat), lewat CSS :has --}}
+                        <span class="sg-arrive__state is-wait">Belum dicatat</span><span class="sg-arrive__state is-done">@include('menu.exim-export.security.partials.icon', ['name' => 'check'])Tercatat</span>
+                    </h2>
                     <p class="sg-hint" data-arrive-hint>
                         {{ $s->arrive_at
                             ? 'Tercatat. Lengkapi data pemeriksaan lalu tekan Simpan pemeriksaan.'
@@ -204,20 +207,22 @@
                 <dt>PIC EXIM</dt><dd>{{ $join('pic') ?: '-' }}</dd>
                 <dt>No. seal</dt><dd class="sg-mono">{{ $s->noseal ?: '-' }}</dd>
             </dl>
+            @include('menu.exim-export.security.partials.op-po')
             {{-- progress stuffing (sama dengan card), GateController::attachStuffProgress --}}
             @if (!empty($s->stuff))
                 @php $stuffTotal = max(1, $s->stuff->total); @endphp
                 <div class="sg-card__stuff {{ $s->stuff->total && $s->stuff->done === $s->stuff->total ? 'is-done' : '' }}">
-                    <div class="sg-card__stuff-text">
-                        <span>Stuffing <b>{{ $s->stuff->pct }}%</b></span>
+                    <div class="d-flex justify-content-between align-items-baseline gap-2 flex-wrap">
+                        <span class="sg-card__stuff-title">Stuffing <b>{{ $s->stuff->pct }}%</b></span>
                         @if ($s->stuff->total)
-                            <span><b>{{ number_format($s->stuff->done, 0, ',', '.') }}</b> / {{ number_format($s->stuff->total, 0, ',', '.') }} carton{{ $s->stuff->scanned ? ' · ' . $s->stuff->scanned . ' siap dicentang' : '' }}</span>
+                            <span class="sg-card__stuff-sub"><b>{{ number_format($s->stuff->done, 0, ',', '.') }}</b> / {{ number_format($s->stuff->total, 0, ',', '.') }} carton masuk{{ $s->stuff->scanned ? ' · ' . $s->stuff->scanned . ' siap dicentang' : '' }}</span>
                         @else
-                            <span>0 / 0 carton · belum ada carton dari EXIM</span>
+                            <span class="sg-card__stuff-sub">Belum ada carton dari EXIM</span>
                         @endif
                     </div>
-                    <div class="sg-card__stuff-bar" role="progressbar" aria-label="Progress stuffing" aria-valuemin="0" aria-valuemax="{{ $s->stuff->total }}" aria-valuenow="{{ $s->stuff->done }}">
-                        <i class="is-ok" style="width: {{ $s->stuff->done / $stuffTotal * 100 }}%"></i><i class="is-scan" style="width: {{ $s->stuff->scanned / $stuffTotal * 100 }}%"></i>
+                    <div class="progress-stacked sg-stuffbar" role="progressbar" aria-label="Progress stuffing" aria-valuemin="0" aria-valuemax="{{ $s->stuff->total }}" aria-valuenow="{{ $s->stuff->done }}">
+                        <div class="progress" style="width: {{ $s->stuff->done / $stuffTotal * 100 }}%"><div class="progress-bar sg-stuffbar__ok"></div></div>
+                        <div class="progress" style="width: {{ $s->stuff->scanned / $stuffTotal * 100 }}%"><div class="progress-bar sg-stuffbar__scan"></div></div>
                     </div>
             {{-- carton per MIF (pos pembuat carton, cadangan po.mif) --}}
             @if ($s->stuff->total && !empty($s->stuff->mifs))
@@ -238,7 +243,6 @@
                 </div>
             @endunless
         </section>
-        @include('menu.exim-export.security.partials.trip')
     </div>
 
     <div class="sg-panel" id="panel-truck" data-panel="truck" role="tabpanel">
@@ -267,7 +271,7 @@
                         $truckOther = $truckType !== '' && !in_array($truckType, $truckTypes ?? [], true);
                     @endphp
                     {{-- dropdown + isian "Lainnya"; nilai yang dikirim disusun JS (truckTypeValue) --}}
-                    <select class="sg-input" id="gate_truck_type" name="gate_truck_type_pick">
+                    <select class="sg-input form-select" id="gate_truck_type" name="gate_truck_type_pick">
                         <option value="">Pilih jenis truk</option>
                         @foreach ($truckTypes ?? [] as $v)
                             <option value="{{ $v }}" {{ $truckType === $v ? 'selected' : '' }}>{{ $v }}</option>

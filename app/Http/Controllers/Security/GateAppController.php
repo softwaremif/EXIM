@@ -71,10 +71,10 @@ JS;
             'start_url'        => route('security.gate.index'),
             // hanya bagian Security Gate (termasuk login/logout security); halaman EXIM lain tetap dibuka di Chrome biasa
             'scope'            => route('security.gate.index'),
-            'display'          => 'fullscreen',
-            'display_override' => ['fullscreen', 'standalone'],
+            // tampilan normal (bar status tetap terlihat), tanpa layar penuh
+            'display'          => 'standalone',
             'orientation'      => 'any',
-            'background_color' => '#f4f3ef',
+            'background_color' => '#f5f6f8',
             'theme_color'      => '#ffffff',
             'icons'            => [
                 $icon('icon-192.png', 192),

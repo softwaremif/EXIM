@@ -37,7 +37,10 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+    {{-- Bootstrap 5.3 lokal + komponen sg- + jembatan/tampilan baru (security-gate-bs.css, sama dengan halaman utama) --}}
+    <link rel="stylesheet" href="{{ asset('public/bootstrap-5.3.2-dist/css/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('public/css/security-gate.css') }}?v={{ filemtime(public_path('css/security-gate.css')) }}">
+    <link rel="stylesheet" href="{{ asset('public/css/security-gate-bs.css') }}?v={{ filemtime(public_path('css/security-gate-bs.css')) }}">
 </head>
 <body>
 <div class="sg-screen">
@@ -94,7 +97,7 @@
                                     <strong class="dk-dock__empty">Kosong</strong>
                                     @if ($canAct($mif) && $candidates)
                                         <form class="dk-fill" data-dock-fill data-mif="{{ $mif }}" data-pintu="{{ $p }}">
-                                            <select class="sg-input" aria-label="Container untuk {{ $gate::doorLabel($mif, $p) }} MIF {{ $mif }}" required>
+                                            <select class="sg-input form-select" aria-label="Container untuk {{ $gate::doorLabel($mif, $p) }} MIF {{ $mif }}" required>
                                                 <option value="">Pilih container…</option>
                                                 @foreach ($candidates as $o)
                                                     <option value="{{ $o->contpk }}">{{ $o->ident }} · {{ $o->idship }}</option>
@@ -223,7 +226,7 @@
         </div>
         <div class="sg-field">
             <label class="sg-label" for="outReason">Alasan <span class="sg-req">*</span></label>
-            <select class="sg-input" id="outReason" required>
+            <select class="sg-input form-select" id="outReason" required>
                 <option value="">Pilih alasan…</option>
                 @foreach (\App\Http\Controllers\Security\GateDoorController::QUICK_OUT_REASONS as $r)
                     <option>{{ $r }}</option>
