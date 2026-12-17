@@ -1744,13 +1744,16 @@ class GateController extends Controller
 
     protected function matchesFilter($c, string $filter): bool
     {
+        // jam tiba sudah dicatat (Catat jam tiba) tapi pemeriksaan belum disimpan: truk sudah di area MIF,
+        // tampil di Di area MIF (badge tetap Belum lengkap), tidak lagi di Hari ini / Terlambat
+        $inArea = $c->status === 'incomplete' && !empty($c->arrive_at);
         switch ($filter) {
             case 'all':        return true;   // semua container di daftar (jendela containerQuery)
-            case 'today':      return $c->status === 'today' || ($c->status === 'incomplete' && $c->eta_days === 0);
-            case 'late':       return $c->status === 'late' || ($c->status === 'incomplete' && $c->eta_days < 0);
+            case 'today':      return $c->status === 'today' || ($c->status === 'incomplete' && !$inArea && $c->eta_days === 0);
+            case 'late':       return $c->status === 'late' || ($c->status === 'incomplete' && !$inArea && $c->eta_days < 0);
             case 'upcoming':   return $c->status === 'upcoming';
             case 'incomplete': return $c->status === 'incomplete';
-            case 'arrived':    return in_array($c->status, ['arrived', 'rejected'], true);
+            case 'arrived':    return in_array($c->status, ['arrived', 'rejected'], true) || $inArea;
             case 'departed':   return $c->status === 'departed';
             case 'cancelled':  return $c->status === 'cancelled';   // truk / container batal (cancelTruck)
         }
