@@ -764,7 +764,11 @@ class GateController extends Controller
         abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat.');
         // sudah keluar: centang hanya bisa diubah lewat mode edit (edit=1)
         abort_if(!empty($cont->gate_out_at) && !$request->boolean('edit'), 422, 'Container ini sudah tercatat keluar. Ubah centang carton lewat menu Edit.');
-        $this->ensureProcessable($cont);
+        // centang susulan (mode edit, truk sudah keluar): lokasi truk tidak lagi relevan, security MIF asal carton
+        // (mis. truk dimuat di pintu MIF 1 tapi carton dari MIF 2) boleh menyusulkan; selain itu hanya security MIF tempat truk berada
+        if (empty($cont->gate_out_at)) {
+            $this->ensureProcessable($cont);
+        }
         $v = $request->validate([
             'keys'    => 'nullable|array',
             'keys.*'  => 'string|max:2000',
