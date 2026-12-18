@@ -87,7 +87,10 @@ class StuffingProgress
             ->leftJoin('po', 'po.popk', '=', 'pack.popk')
             ->whereIn('pack.POno', $pos->pluck('POno')->filter()->unique()->values()->all() ?: [''])
             ->whereIn('pack.OP', $pos->pluck('OP')->filter()->unique()->values()->all() ?: [''])
-            ->where(fn($q) => $q->whereNull('pack.contpk')->orWhere('pack.contpk', 0)->orWhereIn('pack.exportpk', $exportpks->all()))
+            // belum di-load: hanya carton yang terhubung ke PO Packing (popk), sama dengan plan di Packing;
+            // baris pack tanpa popk (salinan lama / yatim, nomor carton kembar) tidak dihitung sebagai plan
+            ->where(fn($q) => $q->where(fn($w) => $w->where(fn($c) => $c->whereNull('pack.contpk')->orWhere('pack.contpk', 0))->whereNotNull('pack.popk'))
+                ->orWhereIn('pack.exportpk', $exportpks->all()))
             ->selectRaw("DISTINCT pack.POno, pack.OP, pack.exportpk, (pack.contpk IS NOT NULL AND pack.contpk <> 0) AS in_cont,
                 (pack.status IN (6, 7)) AS stuffed,
                 COALESCE(
