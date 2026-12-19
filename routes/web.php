@@ -133,6 +133,8 @@ Route::middleware(['check'])->group(function () {
     Route::get('/security/gate/dock', [GateDoorController::class, 'board'])->name('security.gate.dock');
     // nama pintu (diisi security di halaman Pintu)
     Route::post('/security/gate/dock/name', [GateDoorController::class, 'renameDoor'])->name('security.gate.dock.name');
+    // posisi pabrik / area tunggu / pintu di Peta live halaman Pintu (mode Atur posisi)
+    Route::post('/security/gate/dock/geo', [GateDoorController::class, 'saveGeo'])->name('security.gate.dock.geo');
     // tambah / hapus pintu (halaman Pintu); sebelum route /security/gate/{contpk}/door supaya "dock" tidak dianggap contpk
     Route::post('/security/gate/dock/door', [GateDoorController::class, 'addDoor'])->name('security.gate.dock.add');
     Route::delete('/security/gate/dock/door', [GateDoorController::class, 'removeDoor'])->name('security.gate.dock.remove');

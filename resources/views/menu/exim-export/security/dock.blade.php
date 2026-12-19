@@ -1,4 +1,6 @@
-{{-- Halaman Pintu (ikon di header Security Gate): pintu per MIF, container menuju / menunggu pintu, riwayat hari ini.
+{{-- Halaman Pintu (ikon di header Security Gate). Dua tab: Peta live (partials/dock-map, posisi truk di peta) dan
+     Papan pintu (isi di bawah, tidak berubah). Tab terakhir diingat per sesi (sessionStorage dk-tab).
+     Papan pintu: pintu per MIF, container menuju / menunggu pintu, riwayat hari ini.
      Data: GateDoorController::board. Pintu kosong di MIF pos security bisa langsung diisi (aktifkan lewat security.gate.door.activate).
      Pintu terisi: Selesai muat (security.gate.door.finish, pintu kosong, truk menunggu gate out) / Keluar pabrik: pilih jam
      keluar lalu langsung simpan (security.gate.door.out; keluar cepat, hanya urutan jam yang dicek).
@@ -34,12 +36,14 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <script>
         try { if (localStorage.getItem('sg-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
+        try { document.documentElement.dataset.dkTab = sessionStorage.getItem('dk-tab') === 'board' ? 'board' : 'map'; } catch (e) {}
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
     {{-- Bootstrap 5.3 lokal + komponen sg- + jembatan/tampilan baru (security-gate-bs.css, sama dengan halaman utama) --}}
     <link rel="stylesheet" href="{{ asset('public/bootstrap-5.3.2-dist/css/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('public/css/security-gate.css') }}?v={{ filemtime(public_path('css/security-gate.css')) }}">
+    <link rel="stylesheet" href="{{ asset('public/leaflet-1.9.4/leaflet.min.css') }}">
     <link rel="stylesheet" href="{{ asset('public/css/security-gate-bs.css') }}?v={{ filemtime(public_path('css/security-gate-bs.css')) }}">
 </head>
 <body>
@@ -57,6 +61,14 @@
     </header>
 
     <main class="sg-main dk">
+        <div class="dk-tabs" role="tablist" aria-label="Tampilan halaman Pintu">
+            <button type="button" role="tab" data-dk-tab="map">@include('menu.exim-export.security.partials.icon', ['name' => 'truck']) Peta live</button>
+            <button type="button" role="tab" data-dk-tab="board">@include('menu.exim-export.security.partials.icon', ['name' => 'check']) Papan pintu</button>
+        </div>
+        <div class="dk-pane" data-dk-pane="map" role="tabpanel">
+            @include('menu.exim-export.security.partials.dock-map')
+        </div>
+        <div class="dk-pane" data-dk-pane="board" role="tabpanel">
         <div class="dk-grid">
             @foreach ($mifs as $mif)
                 @php
@@ -205,6 +217,7 @@
                 <p class="sg-hint" style="margin:0">Belum ada aktivitas pintu hari ini.</p>
             @endif
         </section>
+        </div>
     </main>
 </div>
 
@@ -251,6 +264,18 @@
 
 @include('menu.exim-export.security.partials.realtime')
 <script>
+(function () {
+    // tab Peta live / Papan pintu (pilihan diingat per sesi; dipasang di <html data-dk-tab> sejak head supaya tidak berkedip)
+    const tabBtns = document.querySelectorAll('[data-dk-tab]');
+    function showTab(name) {
+        document.documentElement.dataset.dkTab = name;
+        tabBtns.forEach(b => { const on = b.dataset.dkTab === name; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', on); });
+        try { sessionStorage.setItem('dk-tab', name); } catch (e) {}
+        document.dispatchEvent(new CustomEvent('dk:tab', { detail: name }));
+    }
+    tabBtns.forEach(b => b.addEventListener('click', () => showTab(b.dataset.dkTab)));
+    showTab(document.documentElement.dataset.dkTab || 'map');
+})();
 (function () {
     const csrf = document.querySelector('meta[name="csrf-token"]').content;
     let touched = false;

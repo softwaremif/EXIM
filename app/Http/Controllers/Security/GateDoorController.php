@@ -52,7 +52,180 @@ class GateDoorController extends GateController
             'history' => $this->dockHistory(),
             'login'   => Session::get('login'),
             'transits' => $this->transitList(),   // status pindah MIF di header (partials/transit)
+            'map'     => $this->dockMap($board),  // Peta live (partials/dock-map)
+            'geoEdit' => $pos === null,            // Atur posisi: akun bukan pos security bebas (+ impor GeoJSON); pos security: MIF-nya sendiri & jalan
         ]);
+    }
+
+    // ============================================================
+    // PETA LIVE (tab Peta live halaman Pintu, partials/dock-map)
+    // Truk tidak memakai GPS: posisi dari data yang ada -- di pintu (cont_stuffing aktif), area tunggu MIF
+    // (menunggu pintu / selesai muat), di jalan antar MIF (pindah belum diterima). Rute = riwayat cont_stuffing.
+    // Koordinat pabrik / area tunggu / pintu: GEO_DEFAULT, bisa digeser di mode Atur posisi (storage/app/dock-geo.json).
+    // Jalan antar MIF (road): titik belok dari area tunggu MIF pertama ke MIF kedua, mengikuti jalan di peta
+    // (digambar di mode Atur posisi atau dicari otomatis); kosong = garis lurus.
+    // ============================================================
+    const GEO_FILE = 'dock-geo.json';
+    const GEO_DEFAULT = [
+        'factory' => [1 => [-7.178204025594582, 110.42207658290864], 2 => [-7.174982204170012, 110.42474806308746]],
+        'yard'    => [1 => [-7.178420, 110.421860], 2 => [-7.175230, 110.424560]],
+        'door'    => [
+            1 => [1 => [-7.177627434777186, 110.42225226759913], 2 => [-7.177409217140038, 110.42238771915437]],
+            2 => [1 => [-7.174186946559967, 110.42485669255258], 2 => [-7.174031265737948, 110.42489960789682],
+                3 => [-7.174600321016496, 110.42477890849116], 4 => [-7.1745896761853425, 110.42418345808983],
+                5 => [-7.174364804068717, 110.42428940534593]],
+        ],
+    ];
+
+    // koordinat [lat, lng]: bawaan + yang sudah digeser; pintu tanpa koordinat ditempatkan di peta (JS) dekat pabriknya
+    public static function geo(): array
+    {
+        $raw = @file_get_contents(storage_path('app/' . self::GEO_FILE));
+        $saved = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
+        $geo = self::GEO_DEFAULT;
+        foreach (['factory', 'yard'] as $k) {
+            foreach ((array) ($saved[$k] ?? []) as $mif => $ll) {
+                $geo[$k][(int) $mif] = array_map('floatval', $ll);
+            }
+        }
+        $geo['road'] = array_values(array_map(fn($ll) => array_map('floatval', $ll), (array) ($saved['road'] ?? [])));
+        foreach ((array) ($saved['door'] ?? []) as $mif => $doors) {
+            foreach ((array) $doors as $p => $ll) {
+                $geo['door'][(int) $mif][(int) $p] = array_map('floatval', $ll);
+            }
+        }
+        return $geo;
+    }
+
+    /**
+     * Simpan posisi (mode Atur posisi): type factory / yard / door = satu titik (lat, lng); road = titik belok jalan antar
+     * MIF (points: JSON [[lat, lng], ...], kosong = lurus); import = semua titik dari GeoJSON (points: JSON
+     * {factory: {mif: ll}, door: {mif: {pintu: ll}}}). Pos security: titik MIF-nya sendiri & jalan; impor hanya akun lain.
+     */
+    public function saveGeo(Request $request)
+    {
+        $v = $request->validate([
+            'type'   => ['required', Rule::in(['factory', 'yard', 'door', 'road', 'import'])],
+            'mif'    => ['required_if:type,factory,yard,door', 'nullable', 'integer', Rule::in(array_keys(self::DOORS))],
+            'pintu'  => 'required_if:type,door|nullable|integer|min:1|max:' . self::MAX_DOORS,
+            'lat'    => 'required_if:type,factory,yard,door|nullable|numeric|between:-90,90',
+            'lng'    => 'required_if:type,factory,yard,door|nullable|numeric|between:-180,180',
+            'points' => 'required_if:type,import|nullable|string|max:200000',
+        ]);
+        $pos = $this->posMif();
+        $type = $v['type'];
+        $mif = isset($v['mif']) ? (int) $v['mif'] : null;   // jalan / impor tidak mengirim mif
+        if ($type === 'import' && $pos !== null) {
+            abort(403, 'Impor GeoJSON dilakukan IT / admin.');
+        }
+        if (in_array($type, ['factory', 'yard', 'door'], true) && $pos !== null && $pos !== $mif) {
+            abort(403, "Posisi MIF {$mif} diatur security MIF {$mif}.");
+        }
+        $ll = fn($p) => is_array($p) && count($p) === 2 && is_numeric($p[0]) && is_numeric($p[1]) && abs($p[0]) <= 90 && abs($p[1]) <= 180
+            ? [round((float) $p[0], 8), round((float) $p[1], 8)] : null;
+        $points = $type === 'road' || $type === 'import' ? json_decode((string) ($v['points'] ?? ''), true) : null;
+        if ($type === 'road') {
+            $points = array_values(array_filter(array_map($ll, (array) $points)));
+            abort_if(count($points) > 500, 422, 'Titik jalan terlalu banyak (maks. 500).');
+        }
+        abort_if($type === 'import' && !is_array($points), 422, 'Isi GeoJSON tidak terbaca.');
+
+        $path = storage_path('app/' . self::GEO_FILE);
+        $fh = fopen($path, 'c+');
+        flock($fh, LOCK_EX);
+        try {
+            $saved = json_decode(stream_get_contents($fh) ?: '[]', true) ?: [];
+            if ($type === 'road') {
+                $saved['road'] = $points;
+            } elseif ($type === 'import') {
+                foreach (array_keys(self::DOORS) as $mif) {
+                    if ($p = $ll($points['factory'][$mif] ?? null)) {
+                        $saved['factory'][$mif] = $p;
+                    }
+                    foreach ((array) ($points['door'][$mif] ?? []) as $pintu => $d) {
+                        if ((int) $pintu >= 1 && (int) $pintu <= self::MAX_DOORS && ($p = $ll($d))) {
+                            $saved['door'][$mif][(int) $pintu] = $p;
+                        }
+                    }
+                }
+            } elseif ($type === 'door') {
+                $saved['door'][(int) $v['mif']][(int) $v['pintu']] = $ll([$v['lat'], $v['lng']]);
+            } else {
+                $saved[$type][(int) $v['mif']] = $ll([$v['lat'], $v['lng']]);
+            }
+            ftruncate($fh, 0);
+            rewind($fh);
+            fwrite($fh, json_encode($saved, JSON_PRETTY_PRINT));
+        } finally {
+            flock($fh, LOCK_UN);
+            fclose($fh);
+        }
+        @chmod($path, 0666);
+        return response()->json(['success' => true, 'message' => 'Posisi disimpan.', 'geo' => self::geo()]);
+    }
+
+    /**
+     * Data Peta live dari papan pintu ($board = doorBoard()):
+     *   doors  [{mif, pintu, label, cont: contpk|null}]
+     *   trucks [{contpk, ident, lcl, idship, buyer, state door|waiting|done|transit|unplaced, mif, pintu, from, to, at,
+     *            plan [mif...] (lokasi muat pilihan EXIM), visited [mif...], multi, track [...]}]
+     */
+    protected function dockMap(array $board): array
+    {
+        $trucks = [];
+        $doors = [];
+        $add = function ($c, string $state, ?int $mif, array $extra = []) use (&$trucks) {
+            $trucks[(int) $c->contpk] = $extra + [
+                'contpk' => (int) $c->contpk, 'ident' => $c->ident, 'idship' => $c->idship, 'buyer' => $c->buyer,
+                'state' => $state, 'mif' => $mif, 'pintu' => (int) ($c->pintu ?? 0), 'at' => $c->at ? $c->at->toIso8601String() : null,
+            ];
+        };
+        foreach (self::doors() as $mif => $n) {
+            $b = $board[$mif];
+            foreach ($b['doors'] as $p => $c) {
+                $doors[] = ['mif' => $mif, 'pintu' => (int) $p, 'label' => self::doorLabel($mif, (int) $p), 'cont' => $c ? (int) $c->contpk : null];
+                if ($c) {
+                    $add($c, 'door', $mif, ['pintu' => (int) $p]);
+                }
+            }
+            foreach ($b['done'] as $c) {
+                $add($c, 'done', $mif);
+            }
+            foreach ($b['incoming'] as $c) {
+                $add($c, 'transit', $mif, ['from' => (int) $c->from, 'to' => $mif]);
+            }
+            foreach ($b['waiting'] as $c) {
+                $add($c, 'waiting', $mif);
+            }
+        }
+        foreach ($board['unplaced'] as $c) {
+            $add($c, 'unplaced', null);
+        }
+        if ($trucks) {
+            $ids = array_keys($trucks);
+            $conts = DB::table('cont')->whereIn('contpk', $ids)->get(array_merge(['contpk', 'contno', 'type', 'nopol', 'actcontdate'],
+                self::arriveMifReady() ? [self::ARRIVE_MIF_COLUMN] : []))->keyBy('contpk');
+            $visits = DB::table(self::STUFFING_TABLE)->whereIn('contpk', $ids)->orderBy('stfpk')->get()->groupBy('contpk');
+            foreach ($trucks as $id => &$t) {
+                $c = $conts->get($id);
+                $plan = $c ? self::mifPlan($c->{self::ARRIVE_MIF_COLUMN} ?? null) : null;
+                $t['lcl'] = $c ? $this->isLcl($c) : false;
+                $t['gate_in'] = $c && $c->actcontdate ? \Carbon\Carbon::parse($c->actcontdate)->toIso8601String() : null;
+                $t['plan'] = $plan ? array_values(array_filter([$plan['first'], $plan['next']])) : [];
+                $t['track'] = collect($visits->get($id, []))->map(fn($v) => [
+                    'mif' => (int) $v->mif, 'pintu' => (int) $v->pintu, 'status' => $v->status,
+                    'door' => (int) $v->pintu ? self::doorLabel((int) $v->mif, (int) $v->pintu) : null,
+                    'tujuan' => $v->tujuan_mif ? (int) $v->tujuan_mif : null,
+                    'masuk' => $v->masuk_at ? \Carbon\Carbon::parse($v->masuk_at)->toIso8601String() : null,
+                    'keluar' => $v->keluar_at ? \Carbon\Carbon::parse($v->keluar_at)->toIso8601String() : null,
+                ])->values()->all();
+                $visited = collect($t['track'])->flatMap(fn($v) => array_filter([$v['mif'], $v['tujuan']]))->unique()->values()->all();
+                $t['visited'] = $visited;
+                $t['multi'] = count($t['plan']) > 1 || count($visited) > 1;
+            }
+            unset($t);
+        }
+        return ['geo' => self::geo(), 'mifs' => array_keys(self::doors()), 'doors' => $doors, 'trucks' => array_values($trucks)];
     }
 
     public function activate(Request $request, $contpk)
