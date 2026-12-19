@@ -292,6 +292,8 @@ Route::post('cancelinvs', [InvoiceController::class, 'cancelinvs'])->name('cance
     Route::get('/export/{exportpk}/available-po', [ShipplanController::class, 'availablePo'])->name('export.available-po');
     // buyer shipment plan diperbarui dari data MD (po.buyer) untuk semua PO di SP
     Route::post('/export/{exportpk}/sync-buyer', [ShipplanController::class, 'syncBuyer'])->name('export.sync-buyer');
+    // data PO yang beda dengan MD / Packing (PoSync::check): pemberitahuan di modal Edit Shipment Plan
+    Route::get('/export/{exportpk}/po-sync-check', [ShipplanController::class, 'poSyncCheck'])->name('export.po-sync-check');
     // satu truk LCL untuk beberapa SP (khusus Manager EXIM, dicek di controller)
     Route::get('/export/{exportpk}/truck', [ShipplanController::class, 'truckInfo'])->name('export.truck');
     Route::post('/export/truck', [ShipplanController::class, 'truckSave'])->name('export.truck.save');

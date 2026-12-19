@@ -16,6 +16,7 @@ use App\Services\LclTrip;
 use App\Services\ShipplanAccess;
 use App\Services\TruckArrival;
 use App\Services\StuffingProgress;
+use App\Services\PoSync;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -1040,6 +1041,8 @@ class ShipplanController extends Controller
             }
 
             DB::table('poexport')->insert($poexports);
+            // POref disamakan dengan PO Packing yang dipilih (export.popks), lihat PoSync
+            PoSync::applyPoref((int) $exportpk);
 
             DB::commit();
 
@@ -4450,24 +4453,17 @@ class ShipplanController extends Controller
      */
     private function syncPoref($exportpk): void
     {
-        $this->porefSynced = [];
-        $andon = DB::connection('mysql_andon');
-        $popks = array_filter(array_map('intval', explode(',', (string) DB::table('export')->where('exportpk', $exportpk)->value('popks'))));
-        foreach (DB::table('poexport')->where('exportpk', $exportpk)->orderBy('poexportpk')->get(['poexportpk', 'POno', 'OP', 'poref']) as $r) {
-            $cand = $andon->table('po')->whereRaw('TRIM(POno) = ?', [trim((string) $r->POno)])->whereRaw('TRIM(OP) = ?', [trim((string) $r->OP)])
-                ->get(['popk', 'poref']);
-            $cur = trim((string) $r->poref);
-            $refs = $cand->map(fn($p) => trim((string) $p->poref))->unique()->values();
-            if ($refs->isEmpty() || $refs->contains($cur)) {
-                continue;
-            }
-            $mine = $cand->whereIn('popk', $popks)->map(fn($p) => trim((string) $p->poref))->unique()->values();
-            $new = $mine->count() === 1 ? $mine->first() : ($refs->count() === 1 ? $refs->first() : null);
-            if ($new === null) {
-                continue;
-            }
-            DB::table('poexport')->where('poexportpk', $r->poexportpk)->update(['poref' => $new !== '' ? $new : null]);
-            $this->porefSynced[] = trim($r->POno) . ' / ' . trim($r->OP) . ': ' . ($cur !== '' ? $cur : 'kosong') . ' → ' . ($new !== '' ? $new : 'kosong');
+        $this->porefSynced = PoSync::applyPoref((int) $exportpk);
+    }
+
+    // GET /export/{exportpk}/po-sync-check : data PO yang beda dengan MD / Packing (pemberitahuan modal Edit Shipment Plan)
+    public function poSyncCheck($exportpk)
+    {
+        try {
+            return response()->json(['success' => true] + PoSync::check((int) $exportpk));
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['success' => false, 'count' => 0, 'poref' => [], 'buyer' => null]);
         }
     }
 
@@ -5071,6 +5067,7 @@ class ShipplanController extends Controller
             ]);
             $srcPopks = $sources->pluck('popks')->flatMap(fn($p) => explode(',', (string) $p))->all();
             $this->syncExportPopks($targetId, $srcPopks);
+            PoSync::applyPoref((int) $targetId);   // POref PO pindahan disamakan dengan Packing
 
             // 3) carton shipment sumber di-unload (sama dengan cancel shipment) + batal ceklis security
             $packpks = DB::table('exportdt')->whereIn('exportpk', $sourceIds)->whereNotNull('packpk')->pluck('packpk')->unique()->values();
@@ -5399,6 +5396,7 @@ class ShipplanController extends Controller
             ]);
 
             $this->syncExportPopks($exportpk, $addedPopks);
+            PoSync::applyPoref((int) $exportpk);   // POref PO baru disamakan dengan Packing
             // buyer semua PO shipment ini (termasuk PO lama yang buyer-nya baru diisi MD)
             $this->refreshExportBuyer($exportpk);
 

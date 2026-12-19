@@ -66,6 +66,13 @@
                 #modalCreateContainer .mc-sync-buyer:hover { background: #EAF2FF; }
                 #modalCreateContainer .mc-sync-buyer:disabled { opacity: .6; cursor: wait; }
                 #modalCreateContainer .mc-sync-buyer.is-busy i { animation: mcSpin 1s linear infinite; }
+                /* pemberitahuan data PO beda dengan MD / Packing (PoSync::check) */
+                #modalCreateContainer .mc-posync { display: flex; gap: 10px; align-items: flex-start; margin: 0 20px 10px; padding: 10px 12px; border: 1px solid #F5D58A; border-radius: 10px; background: #FFF8E6; color: #7A4B00; font-size: 13px; line-height: 18px; }
+                #modalCreateContainer .mc-posync > i { font-size: 16px; line-height: 18px; color: #B7791F; }
+                #modalCreateContainer .mc-posync__body { flex: 1; min-width: 0; }
+                #modalCreateContainer .mc-posync__body ul { margin: 4px 0 0; padding-left: 18px; max-height: 96px; overflow-y: auto; }
+                #modalCreateContainer .mc-posync__body b { font-weight: 700; }
+                #modalCreateContainer .mc-posync .mc-sync-buyer { flex: none; }
                 @keyframes mcSpin { to { transform: rotate(360deg); } }
                 /* lokasi container (cont.mif_tiba: 1, 2, gabungan 12 / 21), lihat window.mcMif di bawah */
                 #modalCreateContainer .mc-mif-group .mc-choice { background: #fff; }
@@ -114,6 +121,12 @@
                 <button type="button" class="mc-close" data-bs-dismiss="modal" aria-label="Close">
                     <i class="bi bi-x-lg"></i>
                 </button>
+            </div>
+            {{-- data PO SP ini yang beda dengan MD / Packing (acuan popk, PoSync::check); tombol = Sinkron buyer dari MD --}}
+            <div class="mc-posync d-none" id="mcPoSync" role="status">
+                <i class="bi bi-exclamation-triangle-fill"></i>
+                <div class="mc-posync__body" id="mcPoSyncBody"></div>
+                <button type="button" class="mc-sync-buyer" data-posync-apply><i class="bi bi-arrow-repeat"></i> Sinkron sekarang</button>
             </div>
 
             <!-- TAB NAV -->
@@ -842,6 +855,39 @@
         window.mcSyncBuyerReady = true;
         const notify = (msg, type) => typeof window.showToast === 'function' ? window.showToast(msg, type)
             : (typeof window.appAlert === 'function' ? window.appAlert(msg, { type }) : alert(msg));
+        // pemberitahuan data PO yang beda dengan MD / Packing (acuan popk, ShipplanController::poSyncCheck)
+        const escH = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const blank = v => (v === '' || v == null) ? 'kosong' : v;
+        let checkReq = 0;
+        window.mcPoSyncCheck = async function() {
+            const box = document.getElementById('mcPoSync');
+            const input = document.getElementById('exportpk');
+            if (!box) return;
+            box.classList.add('d-none');
+            const exportpk = input ? input.value : '';
+            if (!exportpk) return;
+            const my = ++checkReq;
+            try {
+                const url = @json(route('export.po-sync-check', ['exportpk' => '__ID__'])).replace('__ID__', exportpk);
+                const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+                const json = await res.json().catch(() => ({}));
+                if (my !== checkReq || !json.count) return;   // modal sudah pindah SP / tidak ada perbedaan
+                const items = (json.poref || []).map(c => `<li>POref <b>${escH(c.po)} / ${escH(c.op)}</b>: ${escH(blank(c.from))} → <b>${escH(blank(c.to))}</b></li>`);
+                if (json.buyer) items.push(`<li>Buyer: ${escH(blank(json.buyer.from))} → <b>${escH(json.buyer.to)}</b></li>`);
+                document.getElementById('mcPoSyncBody').innerHTML =
+                    `<b>${json.count} data PO berbeda dengan MD / Packing</b> dan bisa diperbarui:<ul>${items.join('')}</ul>`;
+                box.classList.remove('d-none');
+            } catch (err) { /* pemberitahuan saja: gagal dicek = tidak ditampilkan */ }
+        };
+        const modalEl = document.getElementById('modalCreateContainer');
+        if (modalEl) {
+            modalEl.addEventListener('shown.bs.modal', () => window.mcPoSyncCheck());
+            modalEl.addEventListener('hidden.bs.modal', () => { checkReq++; document.getElementById('mcPoSync')?.classList.add('d-none'); });
+        }
+        document.addEventListener('click', function(e) {
+            if (e.target.closest('[data-posync-apply]')) document.getElementById('btnSyncBuyer')?.click();
+        });
+
         document.addEventListener('click', async function(e) {
             const btn = e.target.closest('#btnSyncBuyer');
             if (!btn || btn.disabled) return;
@@ -868,6 +914,7 @@
             } finally {
                 btn.disabled = false;
                 btn.classList.remove('is-busy');
+                window.mcPoSyncCheck();   // pemberitahuan dicek ulang setelah sinkron
             }
         });
     })();
