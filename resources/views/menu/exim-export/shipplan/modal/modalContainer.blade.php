@@ -103,7 +103,7 @@
                         <span id="ordnop"></span>
                         <span id="buyerp"></span>
                         {{-- buyer SP diambil ulang dari data MD (mis. SP dibuat sebelum MD mengisi buyer) --}}
-                        <button type="button" class="mc-sync-buyer" id="btnSyncBuyer" title="Sinkron buyer dari data MD">
+                        <button type="button" class="mc-sync-buyer" id="btnSyncBuyer" title="Sinkron buyer dari data MD (POref ikut disamakan dengan Packing)">
                             <i class="bi bi-arrow-repeat"></i> Sinkron buyer dari MD
                         </button>
                         <span id="POnop"></span>

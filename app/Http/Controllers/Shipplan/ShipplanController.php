@@ -1292,6 +1292,13 @@ class ShipplanController extends Controller
 
         $data = $request->all();
 
+        // SP yang tergabung satu truk / container dengan SP lain: pelat, no. container, tipe & ECA dijaga sama
+        // (diubah lewat "Satu truk" atau lepas dulu dari gabungan), supaya data Security tidak menempel ke truk lain
+        // 409 (bukan 422): modal menampilkan pesan sebagai toast (422 dibaca sebagai error per isian form)
+        if ($msg = $this->tripEditBlocked($data)) {
+            return response()->json(['message' => $msg], 409);
+        }
+
         try {
             DB::beginTransaction();
 
@@ -2323,23 +2330,42 @@ class ShipplanController extends Controller
             'poref' => 'nullable|string|max:100',
         ]);
 
-        try {
-            $response = \Illuminate\Support\Facades\Http::packing()->timeout(30)->acceptJson()
-                ->get(rtrim(config('services.packing.url'), '/') . '/api/sps/packing-list', [
-                    'op'    => trim($validated['op']),
-                    'pono'  => trim((string) ($validated['po'] ?? '')),
-                    'poref' => trim((string) ($validated['poref'] ?? '')),
-                ]);
-        } catch (\Throwable $e) {
-            report($e);
-            $response = null;
-        }
+        $op = trim($validated['op']);
+        $po = trim((string) ($validated['po'] ?? ''));
+        $poref = trim((string) ($validated['poref'] ?? ''));
+        $fetch = function (string $poref) use ($op, $po) {
+            try {
+                $response = \Illuminate\Support\Facades\Http::packing()->timeout(30)->acceptJson()
+                    ->get(rtrim(config('services.packing.url'), '/') . '/api/sps/packing-list', ['op' => $op, 'pono' => $po, 'poref' => $poref]);
+            } catch (\Throwable $e) {
+                report($e);
+                return null;
+            }
+            return $response->successful() && is_array($response->json('documents')) ? $response->json('documents') : null;
+        };
 
-        if (!$response || !$response->successful() || !is_array($response->json('documents'))) {
+        $docs = $fetch($poref);
+        if ($docs === null) {
             return response()->json(['documents' => [], 'error' => 'Daftar packing list tidak dapat dibaca dari finishing-packing.']);
         }
 
-        return response()->json(['documents' => $response->json('documents'), 'error' => null]);
+        // Packing mencocokkan POref persis; POref di EXIM bisa beda / kosong / "-" (mis. SU5367: EXIM "-", Packing "AIR").
+        // Tidak ketemu: coba POref yang tercatat di PO Packing untuk PO + OP yang sama.
+        if (!$docs && $po !== '') {
+            try {
+                $refs = DB::connection('mysql_andon')->table('po')
+                    ->whereRaw('TRIM(OP) = ?', [$op])->whereRaw('TRIM(POno) = ?', [$po])
+                    ->selectRaw('DISTINCT TRIM(COALESCE(poref, "")) AS poref')->pluck('poref')
+                    ->reject(fn($r) => $r === $poref)->values();
+            } catch (\Throwable $e) {
+                $refs = collect();
+            }
+            foreach ($refs as $ref) {
+                $docs = array_merge($docs, $fetch($ref) ?? []);
+            }
+        }
+
+        return response()->json(['documents' => $docs, 'error' => null]);
     }
 
     public function packingListLink(Request $request)
@@ -4413,6 +4439,38 @@ class ShipplanController extends Controller
      * Buyer shipment = buyer PO di data MD (andon po.buyer) semua PO SP ini. Data PO yang masih kosong di MD (buyer,
      * season, style, customer) diambil dari SIG dan diisi ke andon po (fillPoFromSig). SIG tidak bisa diakses -> lewati.
      */
+    // POref poexport yang disamakan dengan PO Packing oleh syncPoref: ["PO / OP: lama -> baru", ...]
+    private $porefSynced = [];
+
+    /**
+     * Samakan poexport.poref dengan PO Packing (andon po). Packing mencocokkan PO + OP + POref persis (packing list,
+     * buyer), jadi POref "-" / kosong / beda di EXIM membuat PO tidak ketemu. Acuan: PO Packing yang dipilih SP ini
+     * (export.popks) dengan PO + OP sama; tidak ada di popks: POref Packing kalau hanya satu untuk PO + OP itu.
+     * Beberapa POref berbeda (ambigu) dibiarkan.
+     */
+    private function syncPoref($exportpk): void
+    {
+        $this->porefSynced = [];
+        $andon = DB::connection('mysql_andon');
+        $popks = array_filter(array_map('intval', explode(',', (string) DB::table('export')->where('exportpk', $exportpk)->value('popks'))));
+        foreach (DB::table('poexport')->where('exportpk', $exportpk)->orderBy('poexportpk')->get(['poexportpk', 'POno', 'OP', 'poref']) as $r) {
+            $cand = $andon->table('po')->whereRaw('TRIM(POno) = ?', [trim((string) $r->POno)])->whereRaw('TRIM(OP) = ?', [trim((string) $r->OP)])
+                ->get(['popk', 'poref']);
+            $cur = trim((string) $r->poref);
+            $refs = $cand->map(fn($p) => trim((string) $p->poref))->unique()->values();
+            if ($refs->isEmpty() || $refs->contains($cur)) {
+                continue;
+            }
+            $mine = $cand->whereIn('popk', $popks)->map(fn($p) => trim((string) $p->poref))->unique()->values();
+            $new = $mine->count() === 1 ? $mine->first() : ($refs->count() === 1 ? $refs->first() : null);
+            if ($new === null) {
+                continue;
+            }
+            DB::table('poexport')->where('poexportpk', $r->poexportpk)->update(['poref' => $new !== '' ? $new : null]);
+            $this->porefSynced[] = trim($r->POno) . ' / ' . trim($r->OP) . ': ' . ($cur !== '' ? $cur : 'kosong') . ' → ' . ($new !== '' ? $new : 'kosong');
+        }
+    }
+
     private function refreshExportBuyer($exportpk): string
     {
         $andon = DB::connection('mysql_andon');
@@ -4456,6 +4514,8 @@ class ShipplanController extends Controller
         }
 
         $old = trim((string) $export->buyer);
+        // POref disamakan dengan Packing dulu supaya PO-nya ketemu (buyer & packing list)
+        $this->syncPoref($export->exportpk);
         $buyer = $this->refreshExportBuyer($export->exportpk);
         $label = implode(', ', $this->buyerList($buyer));
         $fromSig = $this->fromSig
@@ -4469,8 +4529,12 @@ class ShipplanController extends Controller
             $message = 'Buyer diperbarui dari data MD: ' . $label . '.';
         }
         $message .= $fromSig;
+        if ($this->porefSynced) {
+            $message .= ' POref disamakan dengan Packing: ' . implode('; ', $this->porefSynced) . '.';
+        }
 
-        return response()->json(['success' => $buyer !== '', 'buyer' => $label, 'changed' => $buyer !== $old, 'message' => $message]);
+        return response()->json(['success' => $buyer !== '' || (bool) $this->porefSynced, 'buyer' => $label,
+            'changed' => $buyer !== $old || (bool) $this->porefSynced, 'poref' => $this->porefSynced, 'message' => $message]);
     }
 
     // ====================================================================
@@ -4484,6 +4548,60 @@ class ShipplanController extends Controller
     }
 
     // jenis gabungan: 'lcl' (satu truk, acuan plat) atau tipe container (20ft / 40ft / 40hc, satu container, acuan no. container)
+    /**
+     * Simpan data container (store_containers) untuk SP yang tergabung satu truk LCL / container dengan SP lain (gate_trip):
+     * ditolak kalau pelat (LCL) / no. container, tipe atau ECA diubah, atau container-nya dihapus. Perubahan itu
+     * harus lewat "Satu truk" (semua SP sekaligus) atau SP dilepas dulu dari gabungan. Kembalikan pesan, null = boleh.
+     */
+    private function tripEditBlocked(array $data): ?string
+    {
+        $exportpk = (int) ($data['exportpk'] ?? 0);
+        if (!$exportpk || !LclTrip::ready()) {
+            return null;
+        }
+        $col = GateController::TRIP_COLUMN;
+        $conts = ContCancel::active(DB::table('cont'))->where('exportpk', $exportpk)->where($col, '>', 0)->get();
+        if ($conts->isEmpty()) {
+            return null;
+        }
+        $sent = collect($data['containers'] ?? [])->filter(fn($c) => is_array($c) && !empty($c['contpk']))->keyBy(fn($c) => (int) $c['contpk']);
+        $norm = fn($v, $plate) => $plate ? Str::upper(preg_replace('/\s+/', '', (string) $v)) : strtoupper(preg_replace('/\s+/', '', (string) $v));
+        $curEca = DB::table('export')->where('exportpk', $exportpk)->value('contdate');
+        $newEca = !empty($data['contdate']) ? Carbon::createFromFormat('d/m/Y', $data['contdate'])->toDateString() : null;
+
+        foreach ($conts as $c) {
+            $trip = (int) $c->{$col};
+            $others = DB::table('cont')->join('export', 'export.exportpk', '=', 'cont.exportpk')
+                ->where('cont.' . $col, $trip)->where('cont.contpk', '<>', $c->contpk)
+                ->when(ContCancel::ready(), fn($q) => $q->whereNull('cont.' . ContCancel::COLUMN))
+                ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
+                ->pluck('cont.exportpk')->unique()->map(fn($x) => $this->idship($x))->implode(', ');
+            if ($others === '') {
+                continue;   // tinggal SP ini sendiri: bukan truk bersama lagi
+            }
+            $noun = $this->tripNoun($this->tripKind($c));
+            $lead = $this->idship($c->exportpk) . " satu {$noun} dengan {$others}";
+            $tail = " Ubah lewat menu \"Satu truk\" (semua SP sekaligus) atau lepas dulu SP ini dari {$noun} gabungan.";
+            $row = $sent->get((int) $c->contpk);
+            if (!$row) {
+                return "{$lead}, container / truk-nya tidak bisa dihapus.{$tail}";
+            }
+            if (array_key_exists('type', $row) && $row['type'] !== null && $row['type'] !== ''
+                && strtolower(trim((string) $row['type'])) !== $this->tripKind($c)) {
+                return "{$lead}, tipe tidak bisa diubah.{$tail}";
+            }
+            $isLcl = $this->tripKind($c) === 'lcl';
+            $field = $isLcl ? 'nopol' : 'contno';
+            if (array_key_exists($field, $row) && $norm($row[$field], $isLcl) !== $norm($c->{$field}, $isLcl)) {
+                return "{$lead}, " . ($isLcl ? 'pelat truk' : 'no. container') . " tidak bisa diubah.{$tail}";
+            }
+            if ($newEca && $curEca && $newEca !== Carbon::parse($curEca)->toDateString()) {
+                return "{$lead}, ECA tidak bisa diubah.{$tail}";
+            }
+        }
+        return null;
+    }
+
     private function tripKind($cont): string
     {
         return strtolower(trim((string) ($cont->type ?? '')));

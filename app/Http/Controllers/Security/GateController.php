@@ -722,7 +722,8 @@ class GateController extends Controller
         // Sudah keluar MIF -> centang dikunci (hanya lihat), kecuali dibuka dari mode edit (?edit=1)
         // Dalam perjalanan pindah MIF -> dikunci sampai MIF tujuan menekan Terima kedatangan (transit, lihat ensureNotInTransit)
         // me: akun pos yang login (centang akun lain hanya bisa dilihat); null = boleh membatalkan semua
-        $t = empty($cont->gate_out_at) ? $this->transitVisit($this->doorPk($cont)) : null;
+        // mode edit (?edit=1): centang tidak dikunci lokasi / perjalanan pindah MIF (security MIF mana pun boleh memperbaiki)
+        $t = empty($cont->gate_out_at) && !$request->boolean('edit') ? $this->transitVisit($this->doorPk($cont)) : null;
         $transit = null;
         if ($t) {
             $noun = $this->isLcl($cont) ? 'Truk' : 'Container';
@@ -764,9 +765,10 @@ class GateController extends Controller
         abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat.');
         // sudah keluar: centang hanya bisa diubah lewat mode edit (edit=1)
         abort_if(!empty($cont->gate_out_at) && !$request->boolean('edit'), 422, 'Container ini sudah tercatat keluar. Ubah centang carton lewat menu Edit.');
-        // centang susulan (mode edit, truk sudah keluar): lokasi truk tidak lagi relevan, security MIF asal carton
-        // (mis. truk dimuat di pintu MIF 1 tapi carton dari MIF 2) boleh menyusulkan; selain itu hanya security MIF tempat truk berada
-        if (empty($cont->gate_out_at)) {
+        // mode edit: security MIF mana pun boleh memperbarui centang tanpa melihat truk sedang di mana (termasuk sudah keluar /
+        // dalam perjalanan pindah MIF, mis. carton dari MIF 2 tapi truk dimuat di MIF 1); di luar mode edit hanya
+        // security MIF tempat truk berada dan tidak saat pindah MIF
+        if (!$request->boolean('edit')) {
             $this->ensureProcessable($cont);
         }
         $v = $request->validate([
@@ -3606,7 +3608,10 @@ class GateController extends Controller
         $hidden = [];
         foreach ($all->filter(fn($c) => $c->trip)->groupBy('trip') as $trip => $rows) {
             $rows = $rows->sortBy('contpk')->values();
-            $leader = $byPk->get((int) $trip) ?: $rows->first();
+            // induk hanya baris contpk = trip yang masih bertanda trip itu; induk yang sudah lepas (gate_trip dikosongkan,
+            // mis. di-reset / dipakai truk lain) tidak dipakai: SP anggota tersisa tampil sebagai truk sendiri
+            $leader = $byPk->get((int) $trip);
+            $leader = $leader && (int) $leader->trip === (int) $trip ? $leader : $rows->first();
             $leader->members = $rows;
             foreach ($rows as $r) {
                 if ($r !== $leader) {
