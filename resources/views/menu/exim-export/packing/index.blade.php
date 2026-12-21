@@ -564,12 +564,17 @@
             return `${dayNum} ${bulanSingkat[monthIdx]} ${year}`;
         }
 
-        // PO No + Place digabung 1 cell.
+        // PO No + Place digabung 1 cell; semua customer PO+OP (row.customers, PackingController::aggregateByPoOp)
         function formatPOno(value, row) {
+            const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const list = Array.isArray(row.customers) && row.customers.length ? row.customers : (row.customer ? [row.customer] : []);
+            const subs = list.length
+                ? list.map(c => `<div class="cs-sub">${esc(c)}</div>`).join('')
+                : '<div class="cs-sub">-</div>';
             return `
                 <div class="cell-stack">
-                    <div class="cs-main">${value ?? '-'}</div>
-                    <div class="cs-sub">${row.customer ?? '-'}</div>
+                    <div class="cs-main">${esc(value ?? '-')}${list.length > 1 ? ` <small class="text-muted">(${list.length} customer)</small>` : ''}</div>
+                    ${subs}
                 </div>
             `;
         }

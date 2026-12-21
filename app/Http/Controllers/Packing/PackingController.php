@@ -310,6 +310,10 @@ class PackingController extends Controller
                     ->sort()
                     ->implode(',');
 
+                // semua customer PO+OP ini (satu PO bisa dikirim ke beberapa customer / DC, per popk), urut kemunculan
+                $representative->customers = $group->sortBy('popk')->pluck('customer')
+                    ->map(fn($c) => trim((string) $c))->filter(fn($c) => $c !== '' && $c !== '-')->unique()->values()->all();
+
                 $representative->_popks = $group->pluck('popk')->unique()->values()->all();
                 $representative->_popks2 = $group
                     ->pluck('popk')
