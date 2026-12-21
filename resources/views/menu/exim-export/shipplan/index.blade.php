@@ -7025,6 +7025,7 @@
                         #modalAddPo .apo-po { font-weight: 700; color: #101828; }
                         #modalAddPo .apo-op { font-size: .74rem; color: #667085; margin-top: 1px; }
                         #modalAddPo .apo-muted { color: #98A2B3; }
+                        #modalAddPo .apo-dest { display: inline-block; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
                         #modalAddPo .apo-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
                         #modalAddPo .apo-sp { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; margin: 1px 2px 1px 0; border-radius: 6px; background: #FFF6ED; color: #C4320A; font-size: .72rem; font-weight: 700; }
                         #modalAddPo .apo-sp-current { background: #EAF2FF; color: #2F6FED; }
@@ -7065,6 +7066,7 @@
                                 <th style="width:44px" class="text-center"><input type="checkbox" class="form-check-input" id="apoCheckAll"></th>
                                 <th>PO Number / OP</th>
                                 <th>PO Ref</th>
+                                <th>Destination</th>
                                 <th>Buyer</th>
                                 <th>Shipment Plan</th>
                                 <th class="text-end">Carton</th>
@@ -7107,7 +7109,7 @@
             }
 
             function stateRow(html, cls = '') {
-                return `<tr class="apo-state"><td colspan="7" class="${cls}">${html}</td></tr>`;
+                return `<tr class="apo-state"><td colspan="8" class="${cls}">${html}</td></tr>`;
             }
 
             function setHeader(idship, buyer) {
@@ -7185,6 +7187,7 @@
                                 <div class="apo-op">OP ${esc(r.OP || '-')}</div>
                             </td>
                             <td>${r.poref && r.poref !== '-' ? esc(r.poref) : '<span class="apo-muted">-</span>'}</td>
+                            <td>${r.destination ? `<span class="apo-dest" title="${esc(r.destination)}">${esc(r.destination)}</span>` : '<span class="apo-muted">-</span>'}</td>
                             <td>${esc(r.buyer || '-')}</td>
                             <td>${spHtml}</td>
                             <td class="apo-num">${hasPack ? Number(r.ctn).toLocaleString('id-ID') : '<span class="apo-nopack">belum ada pack</span>'}</td>

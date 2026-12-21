@@ -5185,7 +5185,8 @@ class ShipplanController extends Controller
             ->whereNull('p.exportpk')
             ->when($search === '', fn($q) => $q->whereIn('po.' . self::PACK_BUYER_COL, $buyers))
             ->groupBy('p.POno', 'p.OP', 'po.poref')
-            ->selectRaw('p.POno, p.OP, po.poref, MAX(po.' . self::PO_BUYER_COL . ') as buyer, COUNT(*) as ctn, SUM(p.pcsp) as qty')
+            // destination = po.customer (beberapa baris PO bisa beda tujuan: digabung)
+            ->selectRaw("p.POno, p.OP, po.poref, MAX(po." . self::PO_BUYER_COL . ") as buyer, GROUP_CONCAT(DISTINCT NULLIF(TRIM(po.customer), '') ORDER BY po.customer SEPARATOR ', ') as destination, COUNT(*) as ctn, SUM(p.pcsp) as qty")
             ->orderBy('p.OP', 'DESC')
             ->limit(300);
 
@@ -5196,7 +5197,7 @@ class ShipplanController extends Controller
                 $q->select(DB::raw(1))->from('pack')->whereRaw('pack.popk = po.popk');
             })
             ->groupBy('po.POno', 'po.OP', 'po.poref')
-            ->selectRaw('po.POno, po.OP, po.poref, MAX(po.' . self::PO_BUYER_COL . ') as buyer, 0 as ctn, 0 as qty')
+            ->selectRaw("po.POno, po.OP, po.poref, MAX(po." . self::PO_BUYER_COL . ") as buyer, GROUP_CONCAT(DISTINCT NULLIF(TRIM(po.customer), '') ORDER BY po.customer SEPARATOR ', ') as destination, 0 as ctn, 0 as qty")
             ->orderBy('po.OP', 'DESC')
             ->limit(300);
 
