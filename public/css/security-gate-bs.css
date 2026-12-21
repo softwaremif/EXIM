@@ -655,3 +655,8 @@ html[data-dk-tab="map"] [data-dk-pane="board"], html[data-dk-tab="board"] [data-
 .leaflet-tooltip.dkm-lbl.is-free { background: rgba(255, 255, 255, .9); color: #334155; }
 .leaflet-tooltip.dkm-lbl.is-yard { background: rgba(30, 58, 138, .85); }
 @media (prefers-reduced-motion: reduce) { .dkm-run, .dkm-trackline, .dkm-truck.is-transit { animation: none; } }
+/* batas lahan pabrik di Peta live (gaya peta bidang tanah) */
+.dkm-vtx.is-area { width: 13px; height: 13px; border-radius: 3px; border-color: #ca8a04; background: #fef9c3; }
+.leaflet-tooltip.dkm-lbl.is-area { background: rgba(250, 204, 21, .92); color: #422006; text-align: center; pointer-events: none; }
+.leaflet-tooltip.dkm-lbl.is-area small { opacity: .85; }
+#dkmAreas.is-on { background: #fef9c3; border-color: #eab308; color: #713f12; }

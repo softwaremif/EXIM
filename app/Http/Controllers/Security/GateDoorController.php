@@ -88,6 +88,11 @@ class GateDoorController extends GateController
                 $geo[$k][(int) $mif] = array_map('floatval', $ll);
             }
         }
+        // batas lahan pabrik (poligon [[lat, lng], ...] per MIF); belum ada = kotak otomatis di peta (JS)
+        $geo['area'] = [];
+        foreach ((array) ($saved['area'] ?? []) as $mif => $pts) {
+            $geo['area'][(int) $mif] = array_values(array_map(fn($ll) => array_map('floatval', $ll), (array) $pts));
+        }
         $geo['road'] = array_values(array_map(fn($ll) => array_map('floatval', $ll), (array) ($saved['road'] ?? [])));
         foreach ((array) ($saved['door'] ?? []) as $mif => $doors) {
             foreach ((array) $doors as $p => $ll) {
@@ -100,17 +105,18 @@ class GateDoorController extends GateController
     /**
      * Simpan posisi (mode Atur posisi): type factory / yard / door = satu titik (lat, lng); road = titik belok jalan antar
      * MIF (points: JSON [[lat, lng], ...], kosong = lurus); import = semua titik dari GeoJSON (points: JSON
-     * {factory: {mif: ll}, door: {mif: {pintu: ll}}}). Pos security: titik MIF-nya sendiri & jalan; impor hanya akun lain.
+     * {factory: {mif: ll}, area: {mif: [ll...]}, door: {mif: {pintu: ll}}}); area = batas lahan pabrik (points: JSON
+     * [[lat, lng], ...], kosong = kotak otomatis). Pos security: titik & batas MIF-nya sendiri & jalan; impor hanya akun lain.
      */
     public function saveGeo(Request $request)
     {
         $v = $request->validate([
-            'type'   => ['required', Rule::in(['factory', 'yard', 'door', 'road', 'import'])],
-            'mif'    => ['required_if:type,factory,yard,door', 'nullable', 'integer', Rule::in(array_keys(self::DOORS))],
+            'type'   => ['required', Rule::in(['factory', 'yard', 'door', 'road', 'area', 'import'])],
+            'mif'    => ['required_if:type,factory,yard,door,area', 'nullable', 'integer', Rule::in(array_keys(self::DOORS))],
             'pintu'  => 'required_if:type,door|nullable|integer|min:1|max:' . self::MAX_DOORS,
             'lat'    => 'required_if:type,factory,yard,door|nullable|numeric|between:-90,90',
             'lng'    => 'required_if:type,factory,yard,door|nullable|numeric|between:-180,180',
-            'points' => 'required_if:type,import|nullable|string|max:200000',
+            'points' => 'required_if:type,import,area|nullable|string|max:200000',
         ]);
         $pos = $this->posMif();
         $type = $v['type'];
@@ -118,17 +124,21 @@ class GateDoorController extends GateController
         if ($type === 'import' && $pos !== null) {
             abort(403, 'Impor GeoJSON dilakukan IT / admin.');
         }
-        if (in_array($type, ['factory', 'yard', 'door'], true) && $pos !== null && $pos !== $mif) {
+        if (in_array($type, ['factory', 'yard', 'door', 'area'], true) && $pos !== null && $pos !== $mif) {
             abort(403, "Posisi MIF {$mif} diatur security MIF {$mif}.");
         }
         $ll = fn($p) => is_array($p) && count($p) === 2 && is_numeric($p[0]) && is_numeric($p[1]) && abs($p[0]) <= 90 && abs($p[1]) <= 180
             ? [round((float) $p[0], 8), round((float) $p[1], 8)] : null;
-        $points = $type === 'road' || $type === 'import' ? json_decode((string) ($v['points'] ?? ''), true) : null;
+        $points = in_array($type, ['road', 'area', 'import'], true) ? json_decode((string) ($v['points'] ?? ''), true) : null;
         if ($type === 'road') {
             $points = array_values(array_filter(array_map($ll, (array) $points)));
             abort_if(count($points) > 500, 422, 'Titik jalan terlalu banyak (maks. 500).');
         }
         abort_if($type === 'import' && !is_array($points), 422, 'Isi GeoJSON tidak terbaca.');
+        if ($type === 'area') {
+            $points = array_values(array_filter(array_map($ll, (array) $points)));
+            abort_if(count($points) && (count($points) < 3 || count($points) > 300), 422, 'Batas pabrik minimal 3 titik, maksimal 300.');
+        }
 
         $path = storage_path('app/' . self::GEO_FILE);
         $fh = fopen($path, 'c+');
@@ -137,10 +147,20 @@ class GateDoorController extends GateController
             $saved = json_decode(stream_get_contents($fh) ?: '[]', true) ?: [];
             if ($type === 'road') {
                 $saved['road'] = $points;
+            } elseif ($type === 'area') {
+                if ($points) {
+                    $saved['area'][$mif] = $points;
+                } else {
+                    unset($saved['area'][$mif]);   // kosong = kembali kotak otomatis
+                }
             } elseif ($type === 'import') {
                 foreach (array_keys(self::DOORS) as $mif) {
                     if ($p = $ll($points['factory'][$mif] ?? null)) {
                         $saved['factory'][$mif] = $p;
+                    }
+                    $area = array_values(array_filter(array_map($ll, (array) ($points['area'][$mif] ?? []))));
+                    if (count($area) >= 3 && count($area) <= 300) {
+                        $saved['area'][$mif] = $area;
                     }
                     foreach ((array) ($points['door'][$mif] ?? []) as $pintu => $d) {
                         if ((int) $pintu >= 1 && (int) $pintu <= self::MAX_DOORS && ($p = $ll($d))) {

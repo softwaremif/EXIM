@@ -6,7 +6,9 @@
      posisi truk pindah MIF & rute truk terpilih.
      Atur posisi (security.gate.dock.geo): geser pabrik / area tunggu / pintu (pos security: MIF-nya sendiri; akun lain semua),
      gambar jalan (geser titik putih, ketuk garis = tambah titik, ketuk 2x titik = hapus), Ikuti jalan otomatis (rute
-     OSRM / OpenStreetMap dari perangkat), Garis lurus, Impor GeoJSON pabrik & pintu ($geoEdit, akun bukan pos security). --}}
+     OSRM / OpenStreetMap dari perangkat), Garis lurus, Impor GeoJSON pabrik & pintu ($geoEdit, akun bukan pos security).
+     Batas lahan pabrik (geo.area, gaya peta bidang tanah): poligon kuning + label luas; belum diatur = kotak otomatis di
+     sekeliling pabrik, pintu & area tunggu. Atur posisi: geser sudut, ketuk garis batas = tambah sudut, ketuk 2x = hapus. --}}
 <section class="dkm" id="dkMap" data-pos="{{ $posMif ?? '' }}" data-edit-all="{{ $geoEdit ? 1 : 0 }}" data-geo-url="{{ route('security.gate.dock.geo') }}" data-link="{{ route('security.gate.index', ['cont' => '__CONT__']) }}">
     <div class="dkm__bar">
         <div class="dkm__filters" role="group" aria-label="Filter truk" id="dkmFilters"></div>
@@ -15,6 +17,7 @@
                 <button type="button" data-base="sat">Satelit</button>
                 <button type="button" data-base="osm">Peta</button>
             </div>
+            <button type="button" class="sg-btn sg-btn--sm" id="dkmAreas" aria-pressed="true" title="Tampilkan / sembunyikan batas lahan pabrik">▭ Batas</button>
             <button type="button" class="sg-btn sg-btn--sm" id="dkmFit" title="Tampilkan semua lokasi">@include('menu.exim-export.security.partials.icon', ['name' => 'expand']) Semua</button>
             <button type="button" class="sg-btn sg-btn--sm" id="dkmEdit" aria-pressed="false" title="Geser area tunggu, pintu, pabrik & jalur jalan sesuai lokasi sebenarnya">✎ Atur posisi</button>
         </div>
@@ -38,10 +41,11 @@
                 <span><i class="is-empty"></i>Pintu kosong</span>
             </div>
             <div class="dkm__editbar" id="dkmEditBar" hidden>
-                <span>Geser area tunggu <b>P</b>, pintu, atau pabrik{{ $posMif ? ' MIF ' . $posMif : '' }}. Jalan: geser titik putih, ketuk garis untuk tambah titik, ketuk 2x titik untuk hapus. Tersimpan otomatis.</span>
+                <span>Geser area tunggu <b>P</b>, pintu, atau pabrik{{ $posMif ? ' MIF ' . $posMif : '' }}. Jalan (titik putih) & batas pabrik (sudut kuning): geser titik, ketuk garis untuk tambah titik, ketuk 2x titik untuk hapus. Tersimpan otomatis.</span>
                 <span class="dkm__editbtns">
                     <button type="button" class="sg-btn sg-btn--sm sg-btn--primary" id="dkmRoute">Ikuti jalan otomatis</button>
                     <button type="button" class="sg-btn sg-btn--sm" id="dkmStraight">Garis lurus</button>
+                    <button type="button" class="sg-btn sg-btn--sm" id="dkmAreaReset" title="Batas pabrik kembali ke kotak otomatis">Batas kotak otomatis</button>
                     @if ($geoEdit)
                         <button type="button" class="sg-btn sg-btn--sm" id="dkmImport">Impor GeoJSON</button>
                         <input type="file" id="dkmFile" accept=".geojson,.json,application/geo+json,application/json" hidden>
@@ -105,14 +109,32 @@
         }
         return pts[pts.length - 1];
     };
+    // batas lahan pabrik: tersimpan, atau kotak otomatis di sekeliling pabrik + pintu + area tunggu (± 25 m)
+    const areaAuto = m => {
+        const pts = [fac(m), yard(m), ...D.doors.filter(d => d.mif === m).map(d => doorLL(m, d.pintu))];
+        const la = pts.map(p => p[0]), ln = pts.map(p => p[1]), pad = 0.00025;
+        const s = Math.min(...la) - pad, n = Math.max(...la) + pad, w = Math.min(...ln) - pad, e = Math.max(...ln) + pad;
+        return [[n, w], [n, e], [s, e], [s, w]];
+    };
+    const areaOf = m => (geo.area && geo.area[m] && geo.area[m].length >= 3) ? geo.area[m] : areaAuto(m);
+    // luas poligon (m²), proyeksi datar di sekitar titik tengah
+    const areaM2 = pts => {
+        const lat0 = pts.reduce((a, p) => a + p[0], 0) / pts.length * Math.PI / 180, R = 6378137;
+        const xy = pts.map(p => [p[1] * Math.PI / 180 * R * Math.cos(lat0), p[0] * Math.PI / 180 * R]);
+        let a = 0;
+        for (let i = 0; i < xy.length; i++) { const j = (i + 1) % xy.length; a += xy[i][0] * xy[j][1] - xy[j][0] * xy[i][1]; }
+        return Math.abs(a / 2);
+    };
+    const fmtArea = m2 => m2 >= 10000 ? (m2 / 10000).toLocaleString('id-ID', { maximumFractionDigits: 2 }) + ' ha' : Math.round(m2).toLocaleString('id-ID') + ' m²';
     const trucks = D.trucks;
     const byId = id => trucks.find(t => t.contpk === id);
 
     // ---------- tampilan tersimpan (halaman dimuat ulang tiap menit / realtime) ----------
     let saved = {};
     try { saved = JSON.parse(sessionStorage.getItem('dkm') || '{}'); } catch (e) {}
+    let showAreas = saved.areas !== false;
     let base = saved.base || 'sat', filter = saved.f || 'all', sel = saved.sel || null, q = '', editing = false;
-    const store = () => { try { sessionStorage.setItem('dkm', JSON.stringify({ base, f: filter, sel, c: map.getCenter(), z: map.getZoom() })); } catch (e) {} };
+    const store = () => { try { sessionStorage.setItem('dkm', JSON.stringify({ base, areas: showAreas, f: filter, sel, c: map.getCenter(), z: map.getZoom() })); } catch (e) {} };
 
     // ---------- peta ----------
     const map = L.map('dkmMap', { zoomSnap: 0.25, zoomDelta: 0.5, attributionControl: false, maxZoom: 21 });
@@ -129,7 +151,7 @@
         store();
     }
     L.control.scale({ metric: true, imperial: false, position: 'bottomleft' }).addTo(map);
-    const allLL = () => D.mifs.flatMap(m => [fac(m), yard(m), ...D.doors.filter(d => d.mif === m).map(d => doorLL(m, d.pintu))]);
+    const allLL = () => D.mifs.flatMap(m => [fac(m), yard(m), ...areaOf(m), ...D.doors.filter(d => d.mif === m).map(d => doorLL(m, d.pintu))]);
     const fitAll = () => map.fitBounds(allLL(), { padding: [60, 60], maxZoom: 19 });
     // peta dibuat saat tab Papan pintu aktif (tersembunyi, ukuran 0): posisikan saat tab Peta live dibuka
     let needView = $('dkmMap').offsetWidth === 0;
@@ -144,6 +166,7 @@
     // pabrik, area tunggu, jalan antar MIF, pintu
     function drawSite() {
         lySite.clearLayers();
+        if (showAreas || editing) D.mifs.forEach(drawArea);
         if (D.mifs.length > 1) drawRoad();
         D.mifs.forEach(m => {
             const busy = D.doors.filter(d => d.mif === m && d.cont).length, all = D.doors.filter(d => d.mif === m).length;
@@ -348,6 +371,59 @@
         }, 250);
     }
     const redraw = () => { drawSite(); drawTrucks(); drawTrack(sel ? byId(sel) : null, false); };
+    // batas lahan pabrik (gaya peta bidang tanah): garis kuning, isi transparan, label nama + luas
+    const areaT = {};
+    function saveArea(m, msg) {
+        clearTimeout(areaT[m]);
+        areaT[m] = setTimeout(async () => {
+            const fd = new FormData();
+            fd.append('type', 'area'); fd.append('mif', m); fd.append('points', JSON.stringify((geo.area && geo.area[m]) || []));
+            try { await postGeo(fd); toast(msg || 'Batas MIF ' + m + ' disimpan.'); } catch (e) { toast(e.message); }
+        }, 250);
+    }
+    function drawArea(m) {
+        const pts = areaOf(m), ed = editing && canEdit(m), auto = !(geo.area && geo.area[m] && geo.area[m].length >= 3);
+        const pg = L.polygon(pts, { color: '#facc15', weight: ed ? 3 : 2.5, opacity: .95, fillColor: '#facc15', fillOpacity: ed ? .08 : .14,
+            dashArray: auto && !ed ? '8 6' : null, interactive: ed, className: ed ? 'dkm-roadedit' : '' }).addTo(lySite);
+        pg.bindTooltip('<b>MIF ' + m + '</b><small>' + (auto ? 'Batas perkiraan · ' : 'Luas ± ') + fmtArea(areaM2(pts)) + '</small>',
+            { permanent: true, direction: 'center', className: 'dkm-lbl is-area', interactive: false });
+        if (!ed) return;
+        const own = () => { if (auto || !geo.area || !geo.area[m]) { geo.area = geo.area || {}; geo.area[m] = pts.map(p => p.slice()); } return geo.area[m]; };
+        pg.on('click', e => {
+            const p = map.latLngToLayerPoint(e.latlng), ring = own();
+            let best = 0, bd = Infinity;
+            for (let i = 0; i < ring.length; i++) {
+                const d = L.LineUtil.pointToSegmentDistance(p, map.latLngToLayerPoint(ring[i]), map.latLngToLayerPoint(ring[(i + 1) % ring.length]));
+                if (d < bd) { bd = d; best = i + 1; }
+            }
+            ring.splice(best, 0, [e.latlng.lat, e.latlng.lng]);
+            redraw(); saveArea(m);
+        });
+        pts.forEach((ll, i) => {
+            const v = L.marker(ll, { icon: icon('', 'dkm-vtx is-area', [7, 7]), draggable: true, keyboard: false, zIndexOffset: 850 }).addTo(lySite);
+            v.on('drag', () => { const ring = own(), x = v.getLatLng(); ring[i] = [x.lat, x.lng]; pg.setLatLngs(ring); });
+            v.on('dragend', () => { redraw(); saveArea(m); });
+            v.on('dblclick contextmenu', ev => {
+                L.DomEvent.stop(ev);
+                const ring = own();
+                if (ring.length <= 3) return toast('Batas minimal 3 sudut.');
+                ring.splice(i, 1); redraw(); saveArea(m, 'Sudut batas dihapus.');
+            });
+        });
+    }
+    $('dkmAreaReset')?.addEventListener('click', () => {
+        const mine = D.mifs.filter(canEdit);
+        mine.forEach(m => { if (geo.area) delete geo.area[m]; saveArea(m, 'Batas kembali kotak otomatis.'); });
+        redraw();
+    });
+    $('dkmAreas').addEventListener('click', e => {
+        showAreas = !showAreas;
+        e.currentTarget.setAttribute('aria-pressed', showAreas);
+        e.currentTarget.classList.toggle('is-on', showAreas);
+        store(); drawSite();
+    });
+    $('dkmAreas').classList.toggle('is-on', showAreas);
+    $('dkmAreas').setAttribute('aria-pressed', showAreas);
     // garis jalan antar MIF; mode Atur posisi: titik belok bisa digeser / ditambah / dihapus
     function drawRoad() {
         const path = roadPath(D.mifs[0], D.mifs[1]);
@@ -410,21 +486,28 @@
             try {
                 const g = JSON.parse(r.result), out = { factory: {}, door: {} };
                 const mifOf = (id, name) => { const m = String(id || '').match(/(\d+)\s*$/) || String(name || '').match(/(\d+)\s*$/); return m ? +m[1] : null; };
-                let nf = 0, nd = 0;
+                let nf = 0, nd = 0, na = 0;
                 (g.features || []).forEach(ft => {
                     const p = ft.properties || {}, c = ft.geometry && ft.geometry.coordinates;
-                    if (!c || ft.geometry.type !== 'Point') return;
+                    if (!c) return;
+                    if (ft.geometry.type === 'Polygon' || ft.geometry.type === 'MultiPolygon') {
+                        // batas lahan pabrik: properti pabrik_id / id / nama berakhiran nomor MIF
+                        const ring = ft.geometry.type === 'Polygon' ? c[0] : c[0][0], m = mifOf(p.pabrik_id || p.id, p.pabrik || p.nama);
+                        if (m && ring && ring.length >= 4) { out.area = out.area || {}; out.area[m] = ring.slice(0, -1).map(x => [x[1], x[0]]); na++; }
+                        return;
+                    }
+                    if (ft.geometry.type !== 'Point') return;
                     if (p.jenis === 'pabrik') { const m = mifOf(p.id, p.nama); if (m) { out.factory[m] = [c[1], c[0]]; nf++; } }
                     else { const m = mifOf(p.pabrik_id, p.pabrik), n = String(p.pintu || '').match(/(\d+)/);
                         if (m && n) { (out.door[m] = out.door[m] || {})[+n[1]] = [c[1], c[0]]; nd++; } }
                 });
-                if (!nf && !nd) throw new Error('Tidak ada titik pabrik / pintu di file.');
+                if (!nf && !nd && !na) throw new Error('Tidak ada titik pabrik / pintu / batas di file.');
                 const fd = new FormData();
                 fd.append('type', 'import'); fd.append('points', JSON.stringify(out));
                 const j = await postGeo(fd);
                 Object.assign(geo, j.geo);
                 redraw(); fitAll();
-                toast('Diimpor: ' + nf + ' pabrik, ' + nd + ' pintu.');
+                toast('Diimpor: ' + nf + ' pabrik, ' + nd + ' pintu' + (na ? ', ' + na + ' batas' : '') + '.');
             } catch (x) { toast(x.message || 'File GeoJSON tidak terbaca.'); }
         };
         r.readAsText(file);
