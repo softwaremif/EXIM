@@ -7025,7 +7025,8 @@
                         #modalAddPo .apo-po { font-weight: 700; color: #101828; }
                         #modalAddPo .apo-op { font-size: .74rem; color: #667085; margin-top: 1px; }
                         #modalAddPo .apo-muted { color: #98A2B3; }
-                        #modalAddPo .apo-dest { display: inline-block; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+                        #modalAddPo .apo-dest { display: inline-block; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; cursor: pointer; }
+                        #modalAddPo .apo-dest.is-open { white-space: normal; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; }
                         #modalAddPo .apo-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
                         #modalAddPo .apo-sp { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; margin: 1px 2px 1px 0; border-radius: 6px; background: #FFF6ED; color: #C4320A; font-size: .72rem; font-weight: 700; }
                         #modalAddPo .apo-sp-current { background: #EAF2FF; color: #2F6FED; }
@@ -7098,6 +7099,13 @@
                 document.getElementById('apoBody').addEventListener('change', updateCount);
                 // klik di mana saja pada baris -> toggle checkbox-nya
                 document.getElementById('apoBody').addEventListener('click', function(e) {
+                    // destination panjang: klik = buka / tutup teks lengkap (tidak ikut mencentang baris)
+                    const dest = e.target.closest('.apo-dest');
+                    if (dest && (dest.classList.contains('is-open') || dest.scrollWidth > dest.clientWidth)) {
+                        dest.classList.toggle('is-open');
+                        dest.title = dest.classList.contains('is-open') ? 'Klik untuk ringkas' : dest.textContent;
+                        return;
+                    }
                     const tr = e.target.closest('tr.apo-row');
                     if (!tr || e.target.closest('input')) return;
                     const chk = tr.querySelector('.apo-chk');
