@@ -3093,7 +3093,9 @@ class GateController extends Controller
             ->join('export', 'export.exportpk', '=', 'cont.exportpk');
         $active = $visits()->where('s.aktif', 1)->get($cols);
         $latest = DB::table(self::STUFFING_TABLE)->selectRaw('MAX(stfpk) AS stfpk')->groupBy('contpk');
-        $last = $visits()->joinSub($latest, 'x', 'x.stfpk', '=', 's.stfpk')->whereNull('cont.gate_out_at')->get($cols)->keyBy('contpk');
+        // truk / container yang dibatalkan (ContCancel, tidak pernah gate out) bukan lagi di area: tidak ikut papan
+        $last = \App\Services\ContCancel::active($visits()->joinSub($latest, 'x', 'x.stfpk', '=', 's.stfpk')->whereNull('cont.gate_out_at'))
+            ->get($cols)->keyBy('contpk');
 
         $board = ['unplaced' => []];
         foreach (self::doors() as $mif => $count) {
@@ -3116,7 +3118,8 @@ class GateController extends Controller
         }
 
         // menunggu pintu: sudah gate in & lulus, belum keluar, tidak di pintu / tidak sedang pindah
-        $waiting = DB::table('cont')->join('export', 'export.exportpk', '=', 'cont.exportpk')
+        // (sama dengan Api\ShipplanController::dockBoard: truk / container yang dibatalkan tidak ikut)
+        $waiting = \App\Services\ContCancel::active(DB::table('cont'))->join('export', 'export.exportpk', '=', 'cont.exportpk')
             ->whereNotNull('cont.actcontdate')->whereNull('cont.gate_out_at')
             ->where('cont.actcontdate', '>=', now()->subDays(14))
             ->where(fn($q) => $q->whereNull('cont.gate_result')->orWhere('cont.gate_result', '<>', 0))
