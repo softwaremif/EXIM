@@ -3982,8 +3982,8 @@
                 const hideCancel = isCancelled || isSegel == 1 || isLeave == 1;
                 $('#spActionMenu .sp-action-divider').toggleClass('d-none', hideCancel);
                 $('#remove').toggleClass('d-none', hideCancel);
-                // shipment yang sudah Complete / Cont Leave tidak bisa ditambah PO lagi
-                $('#menu_add_pono').toggleClass('d-none', isCancelled || isSegel == 1 || isLeave == 1);
+                // Add PO: tetap muncul saat Cont Leave; disembunyikan untuk shipment cancel / Complete (tersegel)
+                $('#menu_add_pono').toggleClass('d-none', isCancelled || isSegel == 1);
                 // gabung shipment: tujuan harus aktif, belum Lock Shipment / Complete / keluar pabrik
                 $('#menu_merge').toggleClass('d-none', isCancelled || isSegel == 1 || isLeave == 1 || lockship == 1);
                 // gabung SP (satu truk LCL / satu container): shipment aktif yang containernya belum keluar pabrik
