@@ -1301,6 +1301,12 @@ class ShipplanController extends Controller
         if ($msg = $this->tripEditBlocked($data)) {
             return response()->json(['message' => $msg], 409);
         }
+        // truk / container yang sudah tiba di MIF: identitasnya dikunci, batal kirim lewat Security (Batalkan).
+        // isian terkunci di-disable di modal (tidak terkirim) -> diisi nilai lama dulu supaya tidak tersimpan kosong
+        $data = $this->fillArrivedLocked($data);
+        if ($msg = $this->arrivedEditBlocked($data)) {
+            return response()->json(['message' => $msg], 409);
+        }
 
         try {
             DB::beginTransaction();
@@ -4598,6 +4604,90 @@ class ShipplanController extends Controller
         return null;
     }
 
+    /**
+     * Truk / container yang sudah tiba di MIF (gate in / Catat jam tiba oleh Security): pelat, no. container, tipe & ECA
+     * tidak bisa diubah, card tidak bisa dihapus. Mengubahnya setelah truk datang membuat data Security (foto, pemeriksaan,
+     * carton, truk gabungan banyak SP) menempel ke truk yang salah. Pengiriman batal: Security membatalkan truk / container
+     * (Security Gate -> Batalkan, GateController::cancelTruck), lalu EXIM menambah truk / container baru.
+     */
+    public static function arrivedConts($exportpk)
+    {
+        $arriveCol = Schema::hasColumn('cont', GateController::ARRIVE_COLUMN) ? GateController::ARRIVE_COLUMN : null;
+        return ContCancel::active(DB::table('cont'))->where('exportpk', (int) $exportpk)
+            ->where(fn($q) => $q->whereNotNull('actcontdate')->when($arriveCol, fn($w) => $w->orWhereNotNull($arriveCol)))
+            ->get();
+    }
+
+    // isian yang di-disable modal (pelat, no. container, tipe, ECA) untuk truk / container yang sudah tiba: pakai nilai di DB
+    private function fillArrivedLocked(array $data): array
+    {
+        $exportpk = (int) ($data['exportpk'] ?? 0);
+        $conts = $exportpk ? self::arrivedConts($exportpk)->keyBy(fn($c) => (int) $c->contpk) : collect();
+        if ($conts->isEmpty()) {
+            return $data;
+        }
+        foreach ($data['containers'] ?? [] as $i => $row) {
+            $c = is_array($row) ? $conts->get((int) ($row['contpk'] ?? 0)) : null;
+            if (!$c) {
+                continue;
+            }
+            foreach (['nopol', 'contno', 'type'] as $field) {
+                if (!array_key_exists($field, $row)) {
+                    $data['containers'][$i][$field] = $c->{$field};
+                }
+            }
+        }
+        if (empty($data['contdate'])) {
+            $eca = DB::table('export')->where('exportpk', $exportpk)->value('contdate');
+            $data['contdate'] = $eca ? Carbon::parse($eca)->format('d/m/Y') : null;
+        }
+        return $data;
+    }
+
+    private function arrivedEditBlocked(array $data): ?string
+    {
+        $exportpk = (int) ($data['exportpk'] ?? 0);
+        if (!$exportpk) {
+            return null;
+        }
+        $conts = self::arrivedConts($exportpk);
+        if ($conts->isEmpty()) {
+            return null;
+        }
+        $sent = collect($data['containers'] ?? [])->filter(fn($c) => is_array($c) && !empty($c['contpk']))->keyBy(fn($c) => (int) $c['contpk']);
+        $norm = fn($v) => strtoupper(preg_replace('/\s+/', '', (string) $v));
+        $tail = ' Jika pengiriman batal / ganti truk, hubungi Security untuk membatalkan truk / container ini (Security Gate -> Batalkan), lalu tambahkan truk / container baru.';
+
+        foreach ($conts as $c) {
+            $isLcl = $this->tripKind($c) === 'lcl';
+            $noun = $this->tripNoun($this->tripKind($c));
+            $ident = $isLcl ? ($c->nopol ?: '-') : ($c->contno ?: ($c->nopol ?: '-'));
+            $at = $c->actcontdate ?: ($c->{GateController::ARRIVE_COLUMN} ?? null);
+            $lead = $this->idship($exportpk) . " {$noun} {$ident} sudah tiba di MIF"
+                . ($at ? ' (' . Carbon::parse($at)->format('d/m H:i') . ')' : '');
+            $row = $sent->get((int) $c->contpk);
+            if (!$row) {
+                return "{$lead}, {$noun}-nya tidak bisa dihapus.{$tail}";
+            }
+            if (array_key_exists('type', $row) && $row['type'] !== null && $row['type'] !== ''
+                && strtolower(trim((string) $row['type'])) !== $this->tripKind($c)) {
+                return "{$lead}, tipe tidak bisa diubah.{$tail}";
+            }
+            foreach (['nopol' => 'pelat truk', 'contno' => 'no. container'] as $field => $label) {
+                if (array_key_exists($field, $row) && $norm($row[$field]) !== $norm($c->{$field})) {
+                    return "{$lead}, {$label} tidak bisa diubah.{$tail}";
+                }
+            }
+        }
+
+        $curEca = DB::table('export')->where('exportpk', $exportpk)->value('contdate');
+        $newEca = !empty($data['contdate']) ? Carbon::createFromFormat('d/m/Y', $data['contdate'])->toDateString() : null;
+        if ($curEca && $newEca !== Carbon::parse($curEca)->toDateString()) {
+            return $this->idship($exportpk) . ' sudah ada truk / container yang tiba di MIF, ECA tidak bisa diubah.' . $tail;
+        }
+        return null;
+    }
+
     private function tripKind($cont): string
     {
         return strtolower(trim((string) ($cont->type ?? '')));
@@ -4806,6 +4896,26 @@ class ShipplanController extends Controller
 
         $eca = Carbon::parse($v['contdate'])->toDateString();
         $allPks = DB::table('cont')->where($col, $leaderPk)->pluck('contpk')->merge($conts->pluck('contpk'))->map(fn($x) => (int) $x)->unique()->values();
+
+        // truk / container yang sudah tiba di MIF: plat / no. container & ECA dikunci (batal kirim lewat Security -> Batalkan)
+        $arriveCol = Schema::hasColumn('cont', GateController::ARRIVE_COLUMN) ? GateController::ARRIVE_COLUMN : null;
+        $came = DB::table('cont')->join('export', 'export.exportpk', '=', 'cont.exportpk')->whereIn('cont.contpk', $allPks)
+            ->where(fn($q) => $q->whereNotNull('cont.actcontdate')->when($arriveCol, fn($w) => $w->orWhereNotNull('cont.' . $arriveCol)))
+            ->get(['cont.contpk', 'cont.exportpk', 'cont.nopol', 'cont.contno', 'export.contdate']);
+        if ($came->isNotEmpty()) {
+            $field = $kind === 'lcl' ? 'nopol' : 'contno';
+            $norm = fn($x) => strtoupper(preg_replace('/\s+/', '', (string) $x));
+            $tail = " Jika pengiriman batal / ganti {$noun}, hubungi Security untuk membatalkan {$noun} ini (Security Gate -> Batalkan).";
+            $first = $came->first();
+            if ($norm($first->{$field}) !== '' && $norm($first->{$field}) !== $norm($kind === 'lcl' ? $nopol : $contno)) {
+                return $fail(ucfirst($noun) . ' ' . $first->{$field} . ' sudah tiba di MIF, ' . ($kind === 'lcl' ? 'plat' : 'no. container') . ' tidak bisa diubah.' . $tail);
+            }
+            $ecaChanged = $came->first(fn($r) => $r->contdate && Carbon::parse($r->contdate)->toDateString() !== $eca);
+            if ($ecaChanged) {
+                return $fail(ucfirst($noun) . ' ' . ($first->{$field} ?: '') . ' sudah tiba di MIF, ECA tidak bisa diubah ('
+                    . Carbon::parse($ecaChanged->contdate)->format('d/m/Y') . ').' . $tail);
+            }
+        }
 
         // LCL: plat disamakan; container: no. container disamakan (plat truk pembawa diisi security)
         $same = $kind === 'lcl' ? ['nopol' => $nopol] : ['contno' => $contno];

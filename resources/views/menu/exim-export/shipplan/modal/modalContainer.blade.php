@@ -73,6 +73,11 @@
                 #modalCreateContainer .mc-posync__body ul { margin: 4px 0 0; padding-left: 18px; max-height: 96px; overflow-y: auto; }
                 #modalCreateContainer .mc-posync__body b { font-weight: 700; }
                 #modalCreateContainer .mc-posync .mc-sync-buyer { flex: none; }
+                /* truk / container sudah tiba di MIF (window.mcArriveLock): isian identitas di-disable */
+                #modalCreateContainer .mc-arrived-banner { display: flex; gap: 10px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid #F5C2C0; border-radius: 10px; background: #FFF1F0; color: #8A1C1C; font-size: 13px; line-height: 18px; }
+                #modalCreateContainer .mc-arrived-banner > i { font-size: 16px; color: #C53030; }
+                #modalCreateContainer .mc-arrived-note { margin: 0 0 10px; padding: 6px 10px; border-radius: 8px; background: #FFF1F0; color: #8A1C1C; font-size: 12px; line-height: 16px; }
+                #modalCreateContainer .container-item input:disabled { background: #F3F4F6; cursor: not-allowed; }
                 @keyframes mcSpin { to { transform: rotate(360deg); } }
                 /* lokasi container (cont.mif_tiba: 1, 2, gabungan 12 / 21), lihat window.mcMif di bawah */
                 #modalCreateContainer .mc-mif-group .mc-choice { background: #fff; }
@@ -693,6 +698,101 @@
      * Lanjutan gabungan dicatat Security lewat Pindah MIF. Dipakai index & detail_ship: panggil mcMif.setData(detail_json)
      * sebelum kartu container dibuat; kartu baru dipasang otomatis (MutationObserver), submit ditahan kalau belum lengkap.
      */
+    /**
+     * Truk / container yang sudah tiba di MIF (detail_json.containers[].arrived: gate in / Catat jam tiba):
+     * tipe, no. container, pelat, ECA & tombol hapus di-disable; isian lain tetap bisa diedit.
+     * Backend tetap memvalidasi (ShipplanController::arrivedEditBlocked) dan mengisi nilai lama isian yang disabled.
+     * Pengiriman batal: Security membatalkan truk / container (Security Gate -> Batalkan). Data dari mcMif.setData().
+     */
+    window.mcArriveLock = (function() {
+        const listEl = document.getElementById('containerList');
+        const arrList = document.getElementById('containerArrivalList');
+        const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        const TIP = 'Sudah tiba di MIF. Jika batal kirim / ganti truk, hubungi Security untuk membatalkan truk / container ini.';
+        let info = {};   // contpk => container (sudah tiba)
+        let busy = false;
+
+        function fmt(v) {
+            if (!v) return '';
+            const d = new Date(String(v).replace(' ', 'T'));
+            return isNaN(d) ? String(v) : d.toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+        }
+
+        function banner() {
+            if (!listEl) return;
+            let box = document.getElementById('mcArrivedLock');
+            const list = Object.values(info);
+            if (!list.length) { if (box) box.remove(); return; }
+            if (!box) {
+                box = document.createElement('div');
+                box.id = 'mcArrivedLock';
+                box.className = 'mc-arrived-banner';
+                listEl.parentNode.insertBefore(box, listEl);
+            }
+            const names = list.map(c => esc(String(c.type || '').toLowerCase() === 'lcl' ? (c.nopol || '-') : (c.contno || c.nopol || '-'))).join(', ');
+            box.innerHTML = `<i class="bi bi-lock-fill"></i><div><b>${names}</b> sudah tiba di MIF: tipe, no. container, pelat truk &amp; ECA
+                tidak bisa diubah dan truk / container tidak bisa dihapus (data Security, carton &amp; truk gabungan SP ikut truk ini).
+                Isian lain tetap bisa diedit.<br><b>Jika pengiriman batal / ganti truk, hubungi Security</b> untuk membatalkan truk / container
+                di Security Gate (tombol Batalkan), lalu tambahkan truk / container baru.</div>`;
+        }
+
+        function apply() {
+            if (!listEl || busy) return;
+            busy = true;
+            const lockedUids = {};
+            listEl.querySelectorAll('.container-item').forEach(card => {
+                const c = info[card.dataset.contpk];
+                if (!c) return;
+                lockedUids[card.dataset.uid] = true;
+                const rm = card.querySelector('.btn-remove-container');
+                if (rm) { rm.disabled = true; rm.title = TIP; }
+                card.querySelectorAll('input[type="radio"]').forEach(r => { r.disabled = true; r.title = TIP; });
+                if (!card.querySelector('.mc-arrived-note')) {
+                    const note = document.createElement('div');
+                    note.className = 'mc-arrived-note';
+                    const at = fmt(c.actcontdate || c.gate_arrive_at);
+                    note.innerHTML = `<i class="bi bi-lock-fill"></i> Sudah tiba di MIF${at ? ' ' + esc(at) : ''}: tipe, no. container &amp; pelat tidak bisa diubah. Batal kirim: hubungi Security.`;
+                    card.querySelector('.container-item-header')?.insertAdjacentElement('afterend', note);
+                }
+            });
+            if (arrList) {
+                arrList.querySelectorAll('.container-item').forEach(card => {
+                    if (!lockedUids[card.dataset.uid]) return;
+                    ['contno', 'nopol'].forEach(f => {
+                        const input = card.querySelector(`[data-field="${f}"]`);
+                        if (input) { input.disabled = true; input.title = TIP; }
+                    });
+                });
+            }
+            const $eca = window.jQuery ? jQuery('#contdate') : null;
+            if ($eca && $eca.data('datebox')) $eca.datebox(Object.keys(info).length ? 'disable' : 'enable');
+            banner();
+            busy = false;
+        }
+
+        if (listEl) new MutationObserver(apply).observe(listEl, { childList: true });
+        if (arrList) new MutationObserver(apply).observe(arrList, { childList: true });
+        const modal = document.getElementById('modalCreateContainer');
+        if (modal) {
+            modal.addEventListener('shown.bs.modal', apply);
+            modal.addEventListener('hidden.bs.modal', () => {
+                info = {};
+                const $eca = window.jQuery ? jQuery('#contdate') : null;
+                if ($eca && $eca.data('datebox')) $eca.datebox('enable');
+                banner();
+            });
+        }
+
+        return {
+            setData(data) {
+                info = {};
+                ((data && data.containers) || []).forEach(c => { if (c.arrived && c.contpk) info[String(c.contpk)] = c; });
+                setTimeout(apply, 0);
+            },
+            apply,
+        };
+    })();
+
     window.mcMif = (function() {
         let ready = false;
         let arrived = {};       // contpk => true (sudah tiba di gate, tidak wajib)
@@ -802,6 +902,7 @@
 
         return {
             setData(data) {
+                if (window.mcArriveLock) window.mcArriveLock.setData(data);
                 ready = !!(data && data.mif_ready);
                 arrived = {};
                 ((data && data.containers) || []).forEach(c => {

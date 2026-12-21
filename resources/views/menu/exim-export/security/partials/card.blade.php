@@ -28,7 +28,7 @@
         ];
     }
     // truk / container terlanjur masuk tapi barang belum ready: tombol Batalkan di sebelah Edit (partials/cancel, cancelTruck)
-    $canCancel = ($cancelReady ?? false) && $ready && $c->arrived_at && !in_array($c->status, ['departed', 'rejected', 'cancelled'], true);
+    $canCancel = ($cancelReady ?? false) && $ready && ($c->arrived_at || !empty($c->gate_arrive_at ?? null)) && !in_array($c->status, ['departed', 'rejected', 'cancelled'], true);
     // truk / container dibatalkan (cancelTruck): kartu hanya dilihat, tidak bisa dibuka / diproses
     $isCancelled = $c->status === 'cancelled';
     if ($isCancelled) {

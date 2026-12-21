@@ -817,7 +817,9 @@ class GateController extends Controller
     {
         abort_unless(\App\Services\ContCancel::ready(), 503, 'Kolom pembatalan truk / container (gate_cancel_*) belum ada di table cont. Hubungi IT.');
         $cont = $this->editableCont($contpk, true);
-        abort_if(empty($cont->actcontdate), 422, 'Kedatangan container ini belum tercatat (gate in).');
+        // cukup sudah tiba (Catat jam tiba) walau belum gate in: EXIM tidak bisa lagi mengubah truk yang sudah tiba
+        // (ShipplanController::arrivedEditBlocked), batal kirim lewat sini
+        abort_if(empty($cont->actcontdate) && empty($cont->{self::ARRIVE_COLUMN} ?? null), 422, 'Kedatangan truk / container ini belum tercatat.');
         abort_if(!empty($cont->gate_out_at), 422, 'Truk / container ini sudah tercatat keluar, tidak bisa dibatalkan.');
 
         $v = $request->validate([
