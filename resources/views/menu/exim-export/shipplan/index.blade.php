@@ -364,6 +364,73 @@
         .sp-tone-red { --tone: #D92D20; --tone-soft: #FEF3F2; }
         .sp-tone-purple { --tone: #7A5AF8; --tone-soft: #F4F3FF; }
 
+        /* LOADING kartu (shimmer): angka & satuan jadi blok skeleton berkilau, kilau tipis menyapu kartu */
+        .sp-stats.is-loading .sp-stat-card {
+            overflow: hidden;
+        }
+
+        .sp-stats.is-loading .sp-stat-card::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, .65) 50%, transparent 80%);
+            transform: translateX(-100%);
+            animation: spShimmerSweep 1.4s ease-in-out infinite;
+            pointer-events: none;
+        }
+
+        .sp-stats.is-loading .sp-stat-value > span,
+        .sp-stats.is-loading .sp-stat-value > small {
+            display: inline-block;
+            min-width: 56px;
+            color: transparent !important;
+            border-radius: 6px;
+            background: linear-gradient(90deg, #EEF1F6 25%, #F8FAFC 45%, #EEF1F6 65%);
+            background-size: 300% 100%;
+            animation: spShimmerBg 1.4s linear infinite;
+        }
+
+        .sp-stats.is-loading .sp-stat-value > small {
+            min-width: 22px;
+        }
+
+        .sp-stats-loading {
+            display: none;
+            align-items: center;
+            gap: 6px;
+            margin-left: 8px;
+            font-size: .72rem;
+            font-weight: 600;
+            text-transform: none;
+            letter-spacing: 0;
+            color: #2F6FED;
+        }
+
+        .sp-stats.is-loading .sp-stats-loading {
+            display: inline-flex;
+        }
+
+        .sp-stats-loading .spinner-border {
+            width: 11px;
+            height: 11px;
+            border-width: 2px;
+        }
+
+        @keyframes spShimmerSweep {
+            100% { transform: translateX(100%); }
+        }
+
+        @keyframes spShimmerBg {
+            0% { background-position: 100% 0; }
+            100% { background-position: -50% 0; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .sp-stats.is-loading .sp-stat-card::after { display: none; }
+            .sp-stats.is-loading .sp-stat-value > span,
+            .sp-stats.is-loading .sp-stat-value > small { animation: none; }
+        }
+
         .sp-stats-group--off .sp-stat-value {
             color: #475467;
         }
@@ -3450,6 +3517,9 @@
                     pageNumber: readSpState().page || 1,
                     // hanya respons request TERAKHIR yang ditampilkan: respons lama yang datang belakangan
                     // (mis. tanpa filter, datanya besar) tidak boleh menimpa hasil filter terbaru
+                    onLoadError: function() {
+                        if (window.setSpStatsLoading) setSpStatsLoading(false);
+                    },
                     loader: function(param, success, error) {
                         const opts = $(this).datagrid('options');
                         if (!opts.url) return false;
@@ -3904,6 +3974,7 @@
                 const filters = spFilterParams();
                 // filter & halaman disimpan per tab supaya tetap ada setelah buka view detail lalu kembali
                 saveSpState({ filters: filters, page: 1 });
+                if (window.setSpStatsLoading) setSpStatsLoading(true);   // angka kartu dimuat ulang setelah grid selesai (onLoadSuccess)
                 $('#dgShipmentPlan').datagrid('load', Object.assign({}, filters, spCardParams()));
             };
 
@@ -4028,11 +4099,21 @@
 
             // angka kartu = semua shipment sesuai filter toolbar (bukan hanya halaman yang tampil)
             let statsSeq = 0, statsTimer = null;
+            // animasi loading di kartu (garis berjalan + angka berdenyut) selama angka sedang dimuat
+            window.setSpStatsLoading = function(on) {
+                const box = document.getElementById('spStats');
+                if (!box) return;
+                box.classList.toggle('is-loading', !!on);
+                box.setAttribute('aria-busy', on ? 'true' : 'false');
+            };
             window.loadSpStats = function() {
+                setSpStatsLoading(true);
                 clearTimeout(statsTimer);
                 statsTimer = setTimeout(function() {
                     const seq = ++statsSeq;
-                    $.get("{{ route('shipplan.getExportStats') }}", spFilterParams()).done(function(d) {
+                    $.get("{{ route('shipplan.getExportStats') }}", spFilterParams()).always(function() {
+                        if (seq === statsSeq) setSpStatsLoading(false);
+                    }).done(function(d) {
                         if (seq !== statsSeq) return;
                         document.getElementById('statTotalPlan').textContent = numberFormat(d.total || 0);
                         document.getElementById('statTotalQty').textContent = numberFormat(d.qty || 0);
@@ -8235,9 +8316,9 @@
                      di bawah (card): SP Aktif = bawaan, Belum ada carton, Belum di-load, Di area MIF, Sudah keluar, Satu truk / container,
                      Cancel, Gabung PO; klik lagi kartu yang aktif = kembali ke SP Aktif.
                      Di area MIF & Sudah keluar menampilkan jumlah truk / container (seperti Security), filternya tetap SP. Pilihan disimpan per browser (spCard). --}}
-                <div class="sp-stats" role="group" aria-label="Ringkasan & filter shipment plan">
+                <div class="sp-stats is-loading" id="spStats" role="group" aria-label="Ringkasan & filter shipment plan" aria-busy="true">
                     <section class="sp-stats-group sp-stats-group--main">
-                        <h3 class="sp-stats-title">Ringkasan</h3>
+                        <h3 class="sp-stats-title">Ringkasan<span class="sp-stats-loading" role="status"><span class="spinner-border" aria-hidden="true"></span>Memuat data…</span></h3>
                         <div class="sp-stats-grid">
                             <button type="button" class="sp-stat-card sp-tone-blue" data-sp-card="" aria-pressed="false" title="Klik untuk menampilkan semua SP aktif (tampilan bawaan)">
                                 <span class="sp-stat-top"><i class="bi bi-clipboard-data"></i><span class="sp-stat-label">SP Aktif</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
