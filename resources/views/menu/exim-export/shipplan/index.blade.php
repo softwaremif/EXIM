@@ -31,8 +31,9 @@
             flex-grow: 0;
         }
 
+        /* lebar penuh seperti halaman Import (tanpa batas 1400px yang menyisakan ruang kosong di kanan) */
         .sp-page {
-            max-width: 1400px;
+            max-width: none;
         }
 
         .sp-page-header {
@@ -197,18 +198,30 @@
         }
 
         /* ================= STAT CARDS (ringkasan + filter kartu) ================= */
+        /* kelompok kartu turun baris utuh bila tidak muat; kartu di dalam kelompok menyesuaikan kolom (auto-fit) */
         .sp-stats {
-            display: grid;
-            grid-template-columns: minmax(0, 2fr) minmax(0, 5fr) minmax(0, 2fr);
-            gap: 14px;
+            --card-min: 158px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: stretch;
+            gap: 14px 16px;
             margin-bottom: 20px;
         }
 
         .sp-stats-group {
+            --n: 2;
+            flex: var(--n) 0 calc(var(--n) * var(--card-min) + (var(--n) - 1) * 10px);
+            max-width: 100%;
             display: flex;
             flex-direction: column;
             gap: 8px;
             min-width: 0;
+        }
+
+        /* baris 1: Ringkasan + Tidak aktif; baris 2: Muat & posisi truk / container (lebar penuh) */
+        .sp-stats-group--flow {
+            --n: 5;
+            flex-basis: 100%;
         }
 
         .sp-stats-title {
@@ -231,8 +244,7 @@
 
         .sp-stats-grid {
             display: grid;
-            grid-auto-flow: column;
-            grid-auto-columns: minmax(0, 1fr);
+            grid-template-columns: repeat(auto-fit, minmax(min(var(--card-min), 100%), 1fr));
             gap: 10px;
             flex: 1;
         }
@@ -294,7 +306,7 @@
         .sp-stat-label {
             flex: 1;
             min-width: 0;
-            overflow-wrap: anywhere;
+            overflow-wrap: break-word;
         }
 
         .sp-stat-top > .bi:first-child {
@@ -336,6 +348,7 @@
         }
 
         .sp-stat-hint {
+            margin-top: auto;
             font-size: .74rem;
             line-height: 1.3;
             color: #98A2B3;
@@ -355,29 +368,17 @@
             color: #475467;
         }
 
-        @media (max-width: 1399.98px) {
+        @media (max-width: 575.98px) {
             .sp-stats {
-                grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+                --card-min: 132px;
             }
 
-            .sp-stats-group--flow {
-                grid-column: 1 / -1;
-                grid-row: 2;
-            }
-        }
-
-        @media (max-width: 767.98px) {
-            .sp-stats {
-                grid-template-columns: minmax(0, 1fr);
+            .sp-stat-card {
+                padding: 10px 12px;
             }
 
-            .sp-stats-grid {
-                grid-auto-flow: row;
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
-
-            .sp-stats-group--flow {
-                grid-row: auto;
+            .sp-stat-value {
+                font-size: 1.25rem;
             }
         }
 
@@ -2755,6 +2756,35 @@
         .sp-grid-wrap .datagrid-header {
             position: relative;
             z-index: 5;
+        }
+
+        /* STICKY (desktop): toolbar filter menempel di atas layar, header kolom tepat di bawahnya.
+           --sp-toolbar-h diisi JS (ResizeObserver) karena tinggi toolbar bisa berubah.
+           Pembungkus easyui dibuat overflow: clip (bukan hidden) supaya position: sticky tetap jalan. */
+        @media (min-width: 1200px) {
+            .sp-toolbar {
+                position: sticky;
+                top: 0;
+                z-index: 30;
+                background: #FFFFFF;
+                margin-bottom: 0;
+                padding: 10px 0 12px;
+            }
+
+            .sp-grid-wrap,
+            .sp-grid-wrap > .panel.datagrid,
+            .sp-grid-wrap .datagrid .panel-body,
+            .sp-grid-wrap .datagrid-view2 {
+                overflow: clip !important;
+                overflow-clip-margin: 8px;
+            }
+
+            .sp-grid-wrap .datagrid-header {
+                position: sticky;
+                top: var(--sp-toolbar-h, 64px);
+                z-index: 25;
+                box-shadow: 0 -12px 0 #FFFFFF;
+            }
         }
 
         .sp-th-tip[data-tip] {
@@ -5287,6 +5317,16 @@
             $('#dgShipmentPlan').datagrid('clearSelections');
             clearShipPoChecks();
         }
+
+        // tinggi toolbar sticky -> offset header kolom datagrid yang ikut sticky di bawahnya
+        (function() {
+            const bar = document.querySelector('.sp-toolbar');
+            if (!bar) return;
+            const setH = () => document.documentElement.style.setProperty('--sp-toolbar-h', bar.offsetHeight + 'px');
+            setH();
+            if (window.ResizeObserver) new ResizeObserver(setH).observe(bar);
+            else window.addEventListener('resize', setH);
+        })();
 
         //JS untuk modal packing plan
         var header2 = document.getElementById("myHeader2");
@@ -8207,38 +8247,8 @@
                             <div class="sp-stat-card sp-stat-card--static sp-tone-green">
                                 <span class="sp-stat-top"><i class="bi bi-graph-up"></i><span class="sp-stat-label">Total Qty</span></span>
                                 <span class="sp-stat-value"><span id="statTotalQty">–</span> <small>pcs</small></span>
-                                <span class="sp-stat-hint">Qty order PO di SP aktif</span>
+                                <span class="sp-stat-hint">Qty order SP aktif</span>
                             </div>
-                        </div>
-                    </section>
-                    <section class="sp-stats-group sp-stats-group--flow">
-                        <h3 class="sp-stats-title">Muat &amp; posisi truk / container <span>klik kartu untuk filter</span></h3>
-                        <div class="sp-stats-grid">
-                            <button type="button" class="sp-stat-card sp-tone-rose" data-sp-card="kosong" aria-pressed="false" title="SP aktif yang belum punya carton packing list sama sekali (0 carton dari finishing)">
-                                <span class="sp-stat-top"><i class="bi bi-inbox"></i><span class="sp-stat-label">Belum ada carton</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
-                                <span class="sp-stat-value"><span id="statKosong">–</span> <small>SP</small></span>
-                                <span class="sp-stat-hint">0 carton packing list</span>
-                            </button>
-                            <button type="button" class="sp-stat-card sp-tone-orange" data-sp-card="belum" aria-pressed="false" title="SP aktif yang masih punya carton plan finishing belum di-load ke truk / container">
-                                <span class="sp-stat-top"><i class="bi bi-box-seam"></i><span class="sp-stat-label">Belum di-load</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
-                                <span class="sp-stat-value"><span id="statBelum">–</span> <small>SP</small></span>
-                                <span class="sp-stat-hint">Masih ada carton plan belum dimuat</span>
-                            </button>
-                            <button type="button" class="sp-stat-card sp-tone-indigo" data-sp-card="area" aria-pressed="false" title="Jumlah truk / container yang sudah tiba (gate in / jam tiba dicatat) dan belum keluar pabrik, sama dengan Di area MIF di Security. Klik untuk menampilkan SP-nya.">
-                                <span class="sp-stat-top"><i class="bi bi-geo-alt"></i><span class="sp-stat-label">Di area MIF</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
-                                <span class="sp-stat-value"><span id="statArea">–</span> <small>truk / cont</small></span>
-                                <span class="sp-stat-hint">Sudah tiba, belum keluar · klik lihat SP</span>
-                            </button>
-                            <button type="button" class="sp-stat-card sp-tone-gray" data-sp-card="keluar" aria-pressed="false" title="Jumlah truk / container yang sudah keluar pabrik (gate out tercatat atau dianggap keluar), sama dengan Sudah keluar di Security. Klik untuk menampilkan SP-nya.">
-                                <span class="sp-stat-top"><i class="bi bi-box-arrow-right"></i><span class="sp-stat-label">Sudah keluar</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
-                                <span class="sp-stat-value"><span id="statKeluar">–</span> <small>truk / cont</small></span>
-                                <span class="sp-stat-hint">Gate out / dianggap keluar · klik lihat SP</span>
-                            </button>
-                            <button type="button" class="sp-stat-card sp-tone-teal" data-sp-card="truk" aria-pressed="false" title="SP aktif yang dimuat bersama SP lain dalam satu truk LCL / container gabungan">
-                                <span class="sp-stat-top"><i class="bi bi-truck"></i><span class="sp-stat-label">Satu truk / container</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
-                                <span class="sp-stat-value"><span id="statTruk">–</span> <small>SP</small></span>
-                                <span class="sp-stat-hint">Dimuat bersama SP lain</span>
-                            </button>
                         </div>
                     </section>
                     <section class="sp-stats-group sp-stats-group--off">
@@ -8253,6 +8263,36 @@
                                 <span class="sp-stat-top"><i class="bi bi-intersect"></i><span class="sp-stat-label">Gabung PO</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
                                 <span class="sp-stat-value"><span id="statGabung">–</span> <small>SP</small></span>
                                 <span class="sp-stat-hint">PO dipindah ke SP lain</span>
+                            </button>
+                        </div>
+                    </section>
+                    <section class="sp-stats-group sp-stats-group--flow">
+                        <h3 class="sp-stats-title">Muat &amp; posisi truk / container <span>klik kartu untuk filter</span></h3>
+                        <div class="sp-stats-grid">
+                            <button type="button" class="sp-stat-card sp-tone-rose" data-sp-card="kosong" aria-pressed="false" title="SP aktif yang belum punya carton packing list sama sekali (0 carton dari finishing)">
+                                <span class="sp-stat-top"><i class="bi bi-inbox"></i><span class="sp-stat-label">Belum ada carton</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value"><span id="statKosong">–</span> <small>SP</small></span>
+                                <span class="sp-stat-hint">0 carton packing list</span>
+                            </button>
+                            <button type="button" class="sp-stat-card sp-tone-orange" data-sp-card="belum" aria-pressed="false" title="SP aktif yang masih punya carton plan finishing belum di-load ke truk / container">
+                                <span class="sp-stat-top"><i class="bi bi-box-seam"></i><span class="sp-stat-label">Belum di&#8209;load</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value"><span id="statBelum">–</span> <small>SP</small></span>
+                                <span class="sp-stat-hint">Ada carton belum dimuat</span>
+                            </button>
+                            <button type="button" class="sp-stat-card sp-tone-indigo" data-sp-card="area" aria-pressed="false" title="Jumlah truk / container yang sudah tiba (gate in / jam tiba dicatat) dan belum keluar pabrik, sama dengan Di area MIF di Security. Klik untuk menampilkan SP-nya.">
+                                <span class="sp-stat-top"><i class="bi bi-geo-alt"></i><span class="sp-stat-label">Di area MIF</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value"><span id="statArea">–</span> <small>truk / cont</small></span>
+                                <span class="sp-stat-hint">Sudah tiba, belum keluar</span>
+                            </button>
+                            <button type="button" class="sp-stat-card sp-tone-gray" data-sp-card="keluar" aria-pressed="false" title="Jumlah truk / container yang sudah keluar pabrik (gate out tercatat atau dianggap keluar), sama dengan Sudah keluar di Security. Klik untuk menampilkan SP-nya.">
+                                <span class="sp-stat-top"><i class="bi bi-box-arrow-right"></i><span class="sp-stat-label">Sudah keluar</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value"><span id="statKeluar">–</span> <small>truk / cont</small></span>
+                                <span class="sp-stat-hint">Gate out / dianggap keluar</span>
+                            </button>
+                            <button type="button" class="sp-stat-card sp-tone-teal" data-sp-card="truk" aria-pressed="false" title="SP aktif yang dimuat bersama SP lain dalam satu truk LCL / container gabungan">
+                                <span class="sp-stat-top"><i class="bi bi-truck"></i><span class="sp-stat-label">Satu truk / container</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value"><span id="statTruk">–</span> <small>SP</small></span>
+                                <span class="sp-stat-hint">Dimuat bersama SP lain</span>
                             </button>
                         </div>
                     </section>
