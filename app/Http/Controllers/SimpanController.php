@@ -58,7 +58,7 @@ class SimpanController extends Controller
 		// 	'cnfrm' => ['required', 'same:pswdb']
 		// ], $messages);
 
-		DB::table('user')
+		DB::connection('mysql_akses')->table('user')
 			->where('userpk', $user)
 			->update([
 				'password' => $cnfrm,
@@ -96,7 +96,7 @@ class SimpanController extends Controller
 		// 	'cnfrm' => ['required', 'same:pswdb']
 		// ], $messages);
 
-		DB::table('user')
+		DB::connection('mysql_akses')->table('user')
 			->where('userpk', $user)
 			->update([
 				'password' => $cnfrm,

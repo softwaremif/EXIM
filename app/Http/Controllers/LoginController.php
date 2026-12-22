@@ -101,80 +101,30 @@ class LoginController extends Controller
 
     public function updtpswdb(Request $request)
     {
-
-        $cnfrm = $request->cnfrm;
-        $date = date("Y-m-d");
-        $next = date("Y-m-d", strtotime("+6 month", strtotime($date)));
-
-        $username = Session::get('username');
-        DB::table('user')
-            ->where('username', $username)
-            ->update([
-                'password' => $cnfrm,
-                'datechange' => $next
-            ]);
-
-        DB::connection('mysql_sig')->table('user')
-            ->where('username', $username)
-            ->update([
-                'password' => $cnfrm,
-                'datechange' => $next
-            ]);
-
-        DB::connection('mysql_sample')->table('user')
-            ->leftJoin('fu', 'fu.fupk', '=', 'user.fupk')
-            ->where('fu.email', $username)
-            ->update([
-                'user.password' => $cnfrm,
-                'user.datechange' => $next,
-            ]);
-
-        DB::connection('mysql_akses')->table('user')
-            ->where('username', $username)
-            ->update([
-                'password' => $cnfrm,
-                'datechange' => $next,
-                'dateupdate' => NOW()
-            ]);
-
-        return response()->json(['success' => true, 'message' => 'Data saved successfully']);
+        return $this->updatePassword($request->input('cnfrm'));
     }
 
     public function updtpswd2b(Request $request)
     {
+        return $this->updatePassword($request->input('cnfrm'));
+    }
 
-        $cnfrm = $request->input('cnfrm');
-        $date = date("Y-m-d");
-        $next = date("Y-m-d", strtotime("+6 month", strtotime($date)));
-
-        $username = Session::get('username');
-        DB::table('user')
-            ->where('username', $username)
-            ->update([
-                'password' => $cnfrm,
-                'datechange' => $next
-            ]);
-
-        DB::connection('mysql_sig')->table('user')
-            ->where('username', $username)
-            ->update([
-                'password' => $cnfrm,
-                'datechange' => $next
-            ]);
-
-        DB::connection('mysql_sample')->table('user')
-            ->leftJoin('fu', 'fu.fupk', '=', 'user.fupk')
-            ->where('fu.email', $username)
-            ->update([
-                'user.password' => $cnfrm,
-                'user.datechange' => $next,
-            ]);
+    /**
+     * Ganti password hanya di database akses (sumber tunggal login).
+     * Tabel user di exim / sig / sample tidak lagi ikut di-update.
+     */
+    private function updatePassword($cnfrm)
+    {
+        $userpk = Session::get('userpk');
+        if (!$userpk || $cnfrm === null || $cnfrm === '') {
+            return response()->json(['success' => false, 'message' => 'Password gagal disimpan'], 422);
+        }
 
         DB::connection('mysql_akses')->table('user')
-            ->where('username', $username)
+            ->where('userpk', $userpk)
             ->update([
                 'password' => $cnfrm,
-                'datechange' => $next,
+                'datechange' => date('Y-m-d', strtotime('+6 month')),
                 'dateupdate' => NOW()
             ]);
 
