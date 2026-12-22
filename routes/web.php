@@ -244,6 +244,8 @@ Route::post('cancelinvs', [InvoiceController::class, 'cancelinvs'])->name('cance
     // endpoint ubah shipment plan diberi middleware 'shipplan.owner': hanya grup pembuat & Manager EXIM (userpk 563)
     Route::get('/getListExport', [ShipplanController::class, 'getListExport'])->name('shipplan.getListExport');
     Route::get('/getListExportGrouped', [ShipplanController::class, 'getListExportGrouped'])->name('shipplan.getListExportGrouped');
+    // kartu ringkasan list Shipment Plan (total keseluruhan, cancel, gabung, belum di-load)
+    Route::get('/getExportStats', [ShipplanController::class, 'getExportStats'])->name('shipplan.getExportStats');
     Route::post('/removeList', [ShipplanController::class, 'removeList'])->middleware('shipplan.owner')->name('shipplan.removeList');
     // cek truk sudah datang sebelum konfirmasi cancel (modalTruckArrived)
     Route::get('/removeList/check', [ShipplanController::class, 'cancelCheck'])->middleware('shipplan.owner')->name('shipplan.removeList.check');

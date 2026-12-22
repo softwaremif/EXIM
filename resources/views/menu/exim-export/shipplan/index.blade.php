@@ -196,64 +196,188 @@
             margin-left: 2px;
         }
 
-        /* ================= STAT CARDS ================= */
-        .sp-stats-row {
-            display: flex;
+        /* ================= STAT CARDS (ringkasan + filter kartu) ================= */
+        .sp-stats {
+            display: grid;
+            grid-template-columns: minmax(0, 2fr) minmax(0, 4fr) minmax(0, 2fr);
             gap: 14px;
             margin-bottom: 20px;
-            flex-wrap: wrap;
+        }
+
+        .sp-stats-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .sp-stats-title {
+            margin: 0;
+            padding-left: 2px;
+            font-size: .72rem;
+            font-weight: 600;
+            letter-spacing: .04em;
+            text-transform: uppercase;
+            color: #667085;
+        }
+
+        .sp-stats-title span {
+            margin-left: 6px;
+            font-weight: 400;
+            letter-spacing: 0;
+            text-transform: none;
+            color: #98A2B3;
+        }
+
+        .sp-stats-grid {
+            display: grid;
+            grid-auto-flow: column;
+            grid-auto-columns: minmax(0, 1fr);
+            gap: 10px;
+            flex: 1;
         }
 
         .sp-stat-card {
-            flex: 1;
-            min-width: 200px;
+            --tone: #2F6FED;
+            --tone-soft: #EAF2FF;
+            position: relative;
             display: flex;
-            align-items: center;
-            gap: 14px;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 2px;
+            min-width: 0;
+            padding: 12px 14px;
             background: #fff;
             border: 1px solid #EAECF0;
-            border-radius: 14px;
-            padding: 16px 18px;
-            box-shadow: 0 1px 3px rgba(16, 24, 40, .05);
+            border-radius: 12px;
+            box-shadow: 0 1px 2px rgba(16, 24, 40, .04);
+            font: inherit;
+            text-align: left;
+            color: #101828;
         }
 
-        .sp-stat-icon {
-            width: 44px;
-            height: 44px;
-            border-radius: 12px;
+        button.sp-stat-card {
+            cursor: pointer;
+            transition: border-color .15s, box-shadow .15s, background .15s;
+        }
+
+        button.sp-stat-card:hover {
+            border-color: color-mix(in srgb, var(--tone) 40%, #EAECF0);
+            box-shadow: 0 4px 10px rgba(16, 24, 40, .07);
+        }
+
+        button.sp-stat-card:focus-visible {
+            outline: 2px solid var(--tone);
+            outline-offset: 2px;
+        }
+
+        button.sp-stat-card.is-active {
+            border-color: var(--tone);
+            background: var(--tone-soft);
+            box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 15%, transparent);
+        }
+
+        .sp-stat-top {
             display: flex;
             align-items: center;
-            justify-content: center;
-            font-size: 19px;
-            flex-shrink: 0;
+            gap: 6px;
+            width: 100%;
+            min-width: 0;
+            min-height: 24px;
+            font-size: .8rem;
+            font-weight: 600;
+            line-height: 1.2;
+            color: #344054;
         }
 
-        .sp-stat-blue {
-            background: #EAF2FF;
-            color: #2F6FED;
+        /* label panjang (mis. Satu truk / container) turun baris di dalam kartu, tidak keluar bingkai */
+        .sp-stat-label {
+            flex: 1;
+            min-width: 0;
+            overflow-wrap: anywhere;
         }
 
-        .sp-stat-orange {
-            background: #FFF4E5;
-            color: #B98900;
+        .sp-stat-top > .bi:first-child {
+            display: grid;
+            place-items: center;
+            width: 24px;
+            height: 24px;
+            border-radius: 7px;
+            background: var(--tone-soft);
+            color: var(--tone);
+            font-size: .85rem;
+            flex: none;
         }
 
-        .sp-stat-green {
-            background: #E9F9EE;
-            color: #12A150;
+        .sp-stat-on {
+            display: none;
+            margin-left: auto;
+            color: var(--tone);
+            font-size: .75rem;
+        }
+
+        button.sp-stat-card.is-active .sp-stat-on {
+            display: inline-block;
         }
 
         .sp-stat-value {
+            margin-top: 4px;
             font-weight: 700;
-            font-size: 1.3rem;
+            font-size: 1.45rem;
+            line-height: 1.15;
             color: #101828;
-            line-height: 1.1;
+            font-variant-numeric: tabular-nums;
         }
 
-        .sp-stat-label {
+        .sp-stat-value small {
             font-size: .78rem;
+            font-weight: 500;
+            color: #667085;
+        }
+
+        .sp-stat-hint {
+            font-size: .74rem;
+            line-height: 1.3;
             color: #98A2B3;
-            margin-top: 2px;
+        }
+
+        .sp-tone-blue { --tone: #2F6FED; --tone-soft: #EAF2FF; }
+        .sp-tone-green { --tone: #12A150; --tone-soft: #E9F9EE; }
+        .sp-tone-orange { --tone: #DC6803; --tone-soft: #FFFAEB; }
+        .sp-tone-indigo { --tone: #444CE7; --tone-soft: #EEF4FF; }
+        .sp-tone-gray { --tone: #475467; --tone-soft: #F2F4F7; }
+        .sp-tone-teal { --tone: #0E9384; --tone-soft: #F0FDF9; }
+        .sp-tone-red { --tone: #D92D20; --tone-soft: #FEF3F2; }
+        .sp-tone-purple { --tone: #7A5AF8; --tone-soft: #F4F3FF; }
+
+        .sp-stats-group--off .sp-stat-value {
+            color: #475467;
+        }
+
+        @media (max-width: 1399.98px) {
+            .sp-stats {
+                grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            }
+
+            .sp-stats-group--flow {
+                grid-column: 1 / -1;
+                grid-row: 2;
+            }
+        }
+
+        @media (max-width: 767.98px) {
+            .sp-stats {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .sp-stats-grid {
+                grid-auto-flow: row;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .sp-stats-group--flow {
+                grid-row: auto;
+            }
         }
 
         /* ================= TOOLBAR ================= */
@@ -972,9 +1096,6 @@
                 align-items: stretch;
             }
 
-            .sp-stats-row {
-                flex-direction: column;
-            }
         }
 
         /*menu dropdown*/
@@ -3292,13 +3413,9 @@
             function initGrid() {
                 $('#dgShipmentPlan').datagrid({
                     url: "{{ route('shipplan.getListExportGrouped') }}",
-                    // pemuatan pertama ikut checkbox "Tampilkan cancel" (lihat showCancelParam) dan filter
+                    // pemuatan pertama ikut kartu ringkasan yang dipilih (spCardParams) dan filter
                     // tersimpan (kembali dari view detail, lihat restoreSpFilters)
-                    queryParams: Object.assign({}, window.spRestoredParams || {}, {
-                        show_cancel: showCancelParam(),
-                        show_merge: showMergeParam(),
-                        belum_load: belumLoadParam()
-                    }),
+                    queryParams: Object.assign({}, window.spRestoredParams || {}, spCardParams()),
                     pageNumber: readSpState().page || 1,
                     // hanya respons request TERAKHIR yang ditampilkan: respons lama yang datang belakangan
                     // (mis. tanpa filter, datanya besar) tidak boleh menimpa hasil filter terbaru
@@ -3619,7 +3736,7 @@
                         checkedPos.clear();
                         if (hadChecks) menu2();
 
-                        updateStats(data.rows || []);
+                        loadSpStats();   // kartu ringkasan: total keseluruhan sesuai filter (getExportStats)
                         updateBulkButton();
                         fixHeaderAlignment(); // panggil setelah data ter-render
                     },
@@ -3741,16 +3858,6 @@
                 btn.classList.toggle('d-none', selectedPlanIds.size === 0);
             }
 
-            function updateStats(rows) {
-                const uniqueExportpk = new Set(rows.map(r => r.exportpk));
-
-                document.getElementById('statTotalPlan').textContent = uniqueExportpk.size;
-                document.getElementById('statTotalCtn').textContent = numberFormat(rows.reduce((s, r) => s + (Number(r
-                    .totctn) || 0), 0));
-                document.getElementById('statTotalQty').textContent = numberFormat(rows.reduce((s, r) => s + (Number(r
-                    .qty) || 0), 0));
-            }
-
             // PDF packing list per PO dari aplikasi finishing-packing
             // (lewat proxy EXIM, tidak perlu login di finishing-packing)
             window.packingListPdfUrl = function(row, mif) {
@@ -3766,11 +3873,7 @@
                 const filters = spFilterParams();
                 // filter & halaman disimpan per tab supaya tetap ada setelah buka view detail lalu kembali
                 saveSpState({ filters: filters, page: 1 });
-                $('#dgShipmentPlan').datagrid('load', Object.assign({}, filters, {
-                    show_cancel: showCancelParam(),
-                    show_merge: showMergeParam(),
-                    belum_load: belumLoadParam(),
-                }));
+                $('#dgShipmentPlan').datagrid('load', Object.assign({}, filters, spCardParams()));
             };
 
             window.spFilterParams = function() {
@@ -3860,50 +3963,57 @@
                 }
             }
 
-            // checkbox "Tampilkan cancel": bawaan tidak dicentang (shipment cancel disembunyikan).
-            // Filter Status = Cancel Shipment tetap menampilkan yang cancel walau tidak dicentang.
-            window.showCancelParam = function() {
-                const cb = document.getElementById('spShowCancel');
-                return cb && cb.checked ? '1' : '0';
+            // kartu ringkasan sebagai filter (menggantikan checkbox Tampilkan cancel / Tampilkan gabung / Belum di-load):
+            // '' = SP aktif (cancel & gabung disembunyikan), 'cancel', 'gabung', 'area' (truk / container di area MIF), 'keluar' (sudah keluar pabrik), 'truk' (satu truk / container), 'belum'. Disimpan per browser (spCard).
+            let spCard = '';
+            try { spCard = localStorage.getItem('spCard') || ''; } catch (e) {}
+            if (!['', 'cancel', 'gabung', 'area', 'keluar', 'truk', 'belum'].includes(spCard)) spCard = '';
+            window.spCardParams = function() {
+                return { card: spCard, show_cancel: '0', show_merge: '0', belum_load: spCard === 'belum' ? '1' : '0' };
             };
-            window.onShowCancelChange = function() {
-                try {
-                    localStorage.setItem('spShowCancel', showCancelParam());
-                } catch (e) {}
-                reloadSpGrid();
+            function paintCards() {
+                document.querySelectorAll('[data-sp-card]').forEach(function(el) {
+                    const on = el.dataset.spCard === spCard;
+                    el.classList.toggle('is-active', on);
+                    el.setAttribute('aria-pressed', on ? 'true' : 'false');
+                });
+            }
+            document.querySelectorAll('[data-sp-card]').forEach(function(el) {
+                el.addEventListener('click', function() {
+                    // klik kartu yang sedang aktif = kembali ke Total (SP aktif)
+                    spCard = el.dataset.spCard && el.dataset.spCard !== spCard ? el.dataset.spCard : '';
+                    try { localStorage.setItem('spCard', spCard); } catch (e) {}
+                    // kartu Cancel / Gabung mengalahkan filter Status: kosongkan supaya tidak membingungkan
+                    if (spCard && $('#spFilterStatus').combobox('getValue')) {
+                        window.spRestoring = true;
+                        $('#spFilterStatus').combobox('clear');
+                        window.spRestoring = false;
+                    }
+                    paintCards();
+                    reloadSpGrid();
+                });
+            });
+            paintCards();
+
+            // angka kartu = semua shipment sesuai filter toolbar (bukan hanya halaman yang tampil)
+            let statsSeq = 0, statsTimer = null;
+            window.loadSpStats = function() {
+                clearTimeout(statsTimer);
+                statsTimer = setTimeout(function() {
+                    const seq = ++statsSeq;
+                    $.get("{{ route('shipplan.getExportStats') }}", spFilterParams()).done(function(d) {
+                        if (seq !== statsSeq) return;
+                        document.getElementById('statTotalPlan').textContent = numberFormat(d.total || 0);
+                        document.getElementById('statTotalQty').textContent = numberFormat(d.qty || 0);
+                        document.getElementById('statCancel').textContent = numberFormat(d.cancel || 0);
+                        document.getElementById('statGabung').textContent = numberFormat(d.gabung || 0);
+                        document.getElementById('statBelum').textContent = numberFormat(d.belum || 0);
+                        document.getElementById('statTruk').textContent = numberFormat(d.truk || 0);
+                        document.getElementById('statArea').textContent = numberFormat(d.area || 0);
+                        document.getElementById('statKeluar').textContent = numberFormat(d.keluar || 0);
+                    });
+                }, 150);
             };
-            // checkbox "Tampilkan gabung": shipment asal hasil Gabung Shipment (status Gabung -> SP tujuan)
-            window.showMergeParam = function() {
-                const cb = document.getElementById('spShowMerge');
-                return cb && cb.checked ? '1' : '0';
-            };
-            window.onShowMergeChange = function() {
-                try {
-                    localStorage.setItem('spShowMerge', showMergeParam());
-                } catch (e) {}
-                reloadSpGrid();
-            };
-            // checkbox "Belum di-load": hanya shipment yang masih punya carton plan belum di-load EXIM
-            window.belumLoadParam = function() {
-                const cb = document.getElementById('spBelumLoad');
-                return cb && cb.checked ? '1' : '0';
-            };
-            window.onBelumLoadChange = function() {
-                try {
-                    localStorage.setItem('spBelumLoad', belumLoadParam());
-                } catch (e) {}
-                reloadSpGrid();
-            };
-            (function() {
-                const cb = document.getElementById('spShowCancel');
-                const mb = document.getElementById('spShowMerge');
-                const lb = document.getElementById('spBelumLoad');
-                try {
-                    if (cb) cb.checked = localStorage.getItem('spShowCancel') === '1';
-                    if (mb) mb.checked = localStorage.getItem('spShowMerge') === '1';
-                    if (lb) lb.checked = localStorage.getItem('spBelumLoad') === '1';
-                } catch (e) {}
-            })();
 
             let searchTimer = null;
             window.onSpSearch = function() {
@@ -3922,9 +4032,8 @@
                     status: document.getElementById('spFilterStatus').value || '',
                     searchByRangeDay: $('#filterday').combobox('getValue') || '',
                     searchByRangeEca: $('#filterdayEca').combobox('getValue') || '',
-                    show_cancel: showCancelParam(),
-                    show_merge: showMergeParam(),
                 };
+                Object.assign(params, spCardParams());
 
                 window.location.href = '{{ route('export.excel') }}?' + $.param(params);
             };
@@ -8079,29 +8188,67 @@
                     @endif
                 </div>
 
-                {{-- ================= RINGKASAN MINI ================= --}}
-                <div class="sp-stats-row">
-                    <div class="sp-stat-card">
-                        <div class="sp-stat-icon sp-stat-blue"><i class="bi bi-clipboard-data"></i></div>
-                        <div>
-                            <div class="sp-stat-value" id="statTotalPlan">0</div>
-                            <div class="sp-stat-label">Total Shipment Plan</div>
+                {{-- ================= RINGKASAN (ShipplanController::getExportStats, semua shipment sesuai filter toolbar) =================
+                     Tiga kelompok: Ringkasan (SP aktif, total qty), Muat & posisi truk, Tidak aktif. Klik kartu = filter daftar
+                     di bawah (card): SP Aktif = bawaan, Belum di-load, Di area MIF, Sudah keluar, Satu truk / container,
+                     Cancel, Gabung PO; klik lagi kartu yang aktif = kembali ke SP Aktif.
+                     Di area MIF & Sudah keluar menampilkan jumlah truk / container (seperti Security), filternya tetap SP. Pilihan disimpan per browser (spCard). --}}
+                <div class="sp-stats" role="group" aria-label="Ringkasan & filter shipment plan">
+                    <section class="sp-stats-group sp-stats-group--main">
+                        <h3 class="sp-stats-title">Ringkasan</h3>
+                        <div class="sp-stats-grid">
+                            <button type="button" class="sp-stat-card sp-tone-blue" data-sp-card="" aria-pressed="false" title="Klik untuk menampilkan semua SP aktif (tampilan bawaan)">
+                                <span class="sp-stat-top"><i class="bi bi-clipboard-data"></i><span class="sp-stat-label">SP Aktif</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value" id="statTotalPlan">–</span>
+                                <span class="sp-stat-hint">Semua SP berjalan, tanpa cancel & gabung PO</span>
+                            </button>
+                            <div class="sp-stat-card sp-stat-card--static sp-tone-green">
+                                <span class="sp-stat-top"><i class="bi bi-graph-up"></i><span class="sp-stat-label">Total Qty</span></span>
+                                <span class="sp-stat-value"><span id="statTotalQty">–</span> <small>pcs</small></span>
+                                <span class="sp-stat-hint">Jumlah qty order PO di SP aktif</span>
+                            </div>
                         </div>
-                    </div>
-                    <div class="sp-stat-card d-none">
-                        <div class="sp-stat-icon sp-stat-orange"><i class="bi bi-box-seam"></i></div>
-                        <div>
-                            <div class="sp-stat-value" id="statTotalCtn">0</div>
-                            <div class="sp-stat-label">Total Carton</div>
+                    </section>
+                    <section class="sp-stats-group sp-stats-group--flow">
+                        <h3 class="sp-stats-title">Muat &amp; posisi truk / container <span>klik kartu untuk filter</span></h3>
+                        <div class="sp-stats-grid">
+                            <button type="button" class="sp-stat-card sp-tone-orange" data-sp-card="belum" aria-pressed="false" title="SP aktif yang masih punya carton plan finishing belum di-load ke truk / container">
+                                <span class="sp-stat-top"><i class="bi bi-box-seam"></i><span class="sp-stat-label">Belum di-load</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value" id="statBelum">–</span>
+                                <span class="sp-stat-hint">Masih ada carton plan belum dimuat</span>
+                            </button>
+                            <button type="button" class="sp-stat-card sp-tone-indigo" data-sp-card="area" aria-pressed="false" title="Jumlah truk / container yang sudah tiba (gate in / jam tiba dicatat) dan belum keluar pabrik, sama dengan Di area MIF di Security. Klik untuk menampilkan SP-nya.">
+                                <span class="sp-stat-top"><i class="bi bi-geo-alt"></i><span class="sp-stat-label">Di area MIF</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value"><span id="statArea">–</span> <small>truk / cont</small></span>
+                                <span class="sp-stat-hint">Sudah tiba, belum keluar · klik lihat SP</span>
+                            </button>
+                            <button type="button" class="sp-stat-card sp-tone-gray" data-sp-card="keluar" aria-pressed="false" title="Jumlah truk / container yang sudah keluar pabrik (gate out tercatat atau dianggap keluar), sama dengan Sudah keluar di Security. Klik untuk menampilkan SP-nya.">
+                                <span class="sp-stat-top"><i class="bi bi-box-arrow-right"></i><span class="sp-stat-label">Sudah keluar</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value"><span id="statKeluar">–</span> <small>truk / cont</small></span>
+                                <span class="sp-stat-hint">Gate out / dianggap keluar · klik lihat SP</span>
+                            </button>
+                            <button type="button" class="sp-stat-card sp-tone-teal" data-sp-card="truk" aria-pressed="false" title="SP aktif yang dimuat bersama SP lain dalam satu truk LCL / container gabungan">
+                                <span class="sp-stat-top"><i class="bi bi-truck"></i><span class="sp-stat-label">Satu truk / container</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value" id="statTruk">–</span>
+                                <span class="sp-stat-hint">Dimuat bersama SP lain</span>
+                            </button>
                         </div>
-                    </div>
-                    <div class="sp-stat-card">
-                        <div class="sp-stat-icon sp-stat-green"><i class="bi bi-graph-up"></i></div>
-                        <div>
-                            <div class="sp-stat-value" id="statTotalQty">0</div>
-                            <div class="sp-stat-label">Total Qty (pcs)</div>
+                    </section>
+                    <section class="sp-stats-group sp-stats-group--off">
+                        <h3 class="sp-stats-title">Tidak aktif</h3>
+                        <div class="sp-stats-grid">
+                            <button type="button" class="sp-stat-card sp-tone-red" data-sp-card="cancel" aria-pressed="false" title="SP yang di-cancel (bukan karena Gabung Shipment)">
+                                <span class="sp-stat-top"><i class="bi bi-x-octagon"></i><span class="sp-stat-label">Cancel</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value" id="statCancel">–</span>
+                                <span class="sp-stat-hint">SP dibatalkan</span>
+                            </button>
+                            <button type="button" class="sp-stat-card sp-tone-purple" data-sp-card="gabung" aria-pressed="false" title="SP asal yang PO / OP-nya sudah dipindah ke SP lain lewat Gabung Shipment (otomatis Cancel, catatan &quot;Digabung ke SPxxxx&quot;)">
+                                <span class="sp-stat-top"><i class="bi bi-intersect"></i><span class="sp-stat-label">Gabung PO</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value" id="statGabung">–</span>
+                                <span class="sp-stat-hint">PO dipindah ke SP lain</span>
+                            </button>
                         </div>
-                    </div>
+                    </section>
                 </div>
 
                 {{-- ================= TOOLBAR ================= --}}
@@ -8175,30 +8322,6 @@
                             </select>
                         </div>
 
-                        {{-- tampil / sembunyikan shipment cancel; pilihan disimpan per browser (spShowCancel) --}}
-                        <div class="ps-2">
-                            <label class="sp-check" for="spShowCancel" title="Tampilkan shipment plan yang dibatalkan">
-                                <input type="checkbox" id="spShowCancel" onchange="onShowCancelChange()">
-                                <span class="sp-check__box"><i class="bi bi-check-lg"></i></span>
-                                <span>Tampilkan cancel</span>
-                            </label>
-                        </div>
-                        {{-- shipment asal hasil Gabung Shipment; pilihan disimpan per browser (spShowMerge) --}}
-                        <div class="ps-2">
-                            <label class="sp-check" for="spShowMerge" title="Tampilkan shipment plan yang sudah digabung ke shipment lain">
-                                <input type="checkbox" id="spShowMerge" onchange="onShowMergeChange()">
-                                <span class="sp-check__box"><i class="bi bi-check-lg"></i></span>
-                                <span>Tampilkan gabung</span>
-                            </label>
-                        </div>
-                        {{-- hanya shipment yang masih punya carton plan finishing belum di-load EXIM; disimpan per browser (spBelumLoad) --}}
-                        <div class="ps-2">
-                            <label class="sp-check" for="spBelumLoad" title="Shipment yang masih punya carton plan finishing belum di-load ke truk / container">
-                                <input type="checkbox" id="spBelumLoad" onchange="onBelumLoadChange()">
-                                <span class="sp-check__box"><i class="bi bi-check-lg"></i></span>
-                                <span>Belum di-load</span>
-                            </label>
-                        </div>
                     </div>
 
                     {{-- aksi selalu satu kelompok di kanan: muat ulang, export, urutkan --}}

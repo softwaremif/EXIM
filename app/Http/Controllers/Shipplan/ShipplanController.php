@@ -112,7 +112,7 @@ class ShipplanController extends Controller
             ->groupBy('sub.exportpk');
 
         // filter "Belum di-load": masih ada carton plan finishing yang belum di-load EXIM (StuffingProgress::planForExports)
-        if ($request->input('belum_load') === '1') {
+        if ($request->input('belum_load') === '1' || $request->input('card') === 'belum') {
             $keep = StuffingProgress::planForExports((clone $exportQuery)->pluck('exportpk'))
                 ->filter(fn($p) => $p['remaining'] > 0)->keys()->all();
             $exportQuery->whereIn('sub.exportpk', $keep ?: [0]);
@@ -175,6 +175,42 @@ class ShipplanController extends Controller
     }
 
     /**
+     * Kartu ringkasan list Shipment Plan, dihitung dari SEMUA shipment (bukan halaman yang tampil) dengan filter toolbar
+     * (cari, buyer, shipment method, Ex-Factory, ECA, akses grup); filter Status & kartu yang diklik tidak ikut.
+     *   total  SP aktif (bukan cancel / gabung), qty = total qty PO SP aktif
+     *   cancel SP cancel biasa, gabung = SP asal hasil Gabung Shipment, belum = SP aktif yang masih punya carton belum di-load,
+     *   truk = SP aktif yang satu truk LCL / container dengan SP lain (cont.gate_trip), area = JUMLAH TRUK / CONTAINER di area MIF,
+     *   keluar = JUMLAH TRUK / CONTAINER sudah keluar pabrik (gate out / dianggap keluar); truk gabungan dihitung satu
+     */
+    public function getExportStats(Request $request)
+    {
+        $r = $request->duplicate();
+        $r->merge(['status' => '', 'card' => '', 'show_cancel' => '1', 'show_merge' => '1']);
+        $query = $this->applyExportFilters($this->baseExportQuery(), $r, Session::get('userpk'), Session::get('guserpk'));
+        $rows = DB::query()->fromSub($query, 'sub')
+            ->whereNotNull('sub.exportpk')
+            ->groupBy('sub.exportpk')
+            ->selectRaw('sub.exportpk, MAX(sub.stscancel) AS stscancel, MAX(sub.remark) AS remark, SUM(sub.qty) AS qty')
+            ->get();
+        $merged = fn($x) => (int) $x->stscancel === 1 && stripos((string) $x->remark, 'Digabung ke SP') !== false;
+        $active = $rows->filter(fn($x) => (int) $x->stscancel !== 1);
+        $activeIds = $active->pluck('exportpk')->map(fn($x) => (int) $x)->all();
+        $belum = $active->isEmpty() ? 0 : StuffingProgress::planForExports($active->pluck('exportpk'))
+            ->filter(fn($p) => $p['remaining'] > 0)->count();
+        return response()->json([
+            'total'  => $active->count(),
+            'qty'    => (float) $active->sum('qty'),
+            'cancel' => $rows->filter(fn($x) => (int) $x->stscancel === 1 && !$merged($x))->count(),
+            'gabung' => $rows->filter($merged)->count(),
+            'belum'  => $belum,
+            // di area MIF & sudah keluar: jumlah truk / container (seperti Security); klik kartu = filter SP-nya
+            'keluar' => $this->countUnits($this->outRows(), $activeIds),
+            'area'   => $this->countUnits($this->inAreaRows(), $activeIds),
+            'truk'   => $active->pluck('exportpk')->map(fn($x) => (int) $x)->intersect($this->sharedTruckExports())->count(),
+        ]);
+    }
+
+    /**
      * Rincian OP / PO per shipment, sama dengan baris expand list Shipment Plan (getListExportGrouped + addStuffingToRows):
      * OP, PO/Style, POref, buyer per PO, foto order, qty order, qty load, buyer ex-factory (po_gac), factory (mif),
      * carton plan / di-load / stuffing. Tanpa filter user (dipakai Security Gate, GateController::opPoList).
@@ -202,6 +238,128 @@ class ShipplanController extends Controller
             $po->pcs_load = $x['pcs'] ?? 0;
         }
         return $rows->groupBy('exportpk')->map(fn($g) => $g->values()->all())->all();
+    }
+
+    /**
+     * SP aktif yang dimuat bersama SP lain dalam satu truk LCL / container gabungan (cont.gate_trip, minimal 2 SP aktif
+     * di truk yang sama; container batal & SP cancel tidak dihitung). Dipakai kartu & filter "SP Satu Truk".
+     */
+    private function sharedTruckExports(): array
+    {
+        if (!LclTrip::ready()) {
+            return [];
+        }
+        $col = GateController::TRIP_COLUMN;
+        $active = fn() => ContCancel::active(DB::table('cont'))
+            ->join('export', 'export.exportpk', '=', 'cont.exportpk')
+            ->where('cont.' . $col, '>', 0)
+            ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1));
+        $trips = $active()->groupBy('cont.' . $col)->havingRaw('COUNT(DISTINCT cont.exportpk) >= 2')->pluck('cont.' . $col);
+        return $trips->isEmpty() ? [] : $active()->whereIn('cont.' . $col, $trips->all())
+            ->distinct()->pluck('cont.exportpk')->map(fn($x) => (int) $x)->all();
+    }
+
+    /**
+     * SP aktif yang truk / container-nya sedang di area MIF, sama dengan filter "Di area MIF" halaman Security
+     * (GateController): sudah gate in (actcontdate) atau jam tiba sudah dicatat (gate_arrive_at, form belum disimpan),
+     * belum gate out, tidak dibatalkan security (gate_cancel_at) / EXIM (ContCancel). Tiba sebelum
+     * GateController::ASSUMED_OUT_BEFORE tanpa gate out dianggap sudah keluar. Truk gabungan: semua SP di truk itu.
+     * Rentang sama dengan daftar Security (GateController::containerQuery): gate in 7 hari terakhir, belum gate in = ECA
+     * 30 hari lalu s/d 7 hari ke depan.
+     */
+    private function inAreaExports(): array
+    {
+        return $this->withTripExports($this->inAreaRows());
+    }
+
+    // baris cont truk / container di area MIF (lihat inAreaExports)
+    private function inAreaRows()
+    {
+        $cols = Schema::getColumnListing('cont');
+        $has = fn($c) => in_array($c, $cols, true);
+        if (!$has('gate_out_at')) {
+            return [];
+        }
+        $today = \Carbon\Carbon::today();
+        $since = max(\Carbon\Carbon::parse(GateController::ASSUMED_OUT_BEFORE), $today->copy()->subDays(7))->format('Y-m-d');
+        $rows = ContCancel::active(DB::table('cont'))
+            ->join('export', 'export.exportpk', '=', 'cont.exportpk')
+            ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
+            ->whereNull('cont.gate_out_at')
+            ->when($has('gate_cancel_at'), fn($q) => $q->whereNull('cont.gate_cancel_at'))
+            ->where(function ($q) use ($has, $since, $today) {
+                $q->where('cont.actcontdate', '>=', $since);
+                if ($has(GateController::ARRIVE_COLUMN)) {
+                    $q->orWhere(fn($w) => $w->whereNull('cont.actcontdate')->whereNotNull('cont.' . GateController::ARRIVE_COLUMN)
+                        ->whereBetween('export.contdate', [$today->copy()->subDays(30)->toDateString(), $today->copy()->addDays(7)->toDateString()]));
+                }
+            })
+            ->get(array_merge(['cont.contpk', 'cont.exportpk'], LclTrip::ready() ? ['cont.' . GateController::TRIP_COLUMN . ' as trip'] : []));
+        return $rows;
+    }
+
+    /**
+     * SP aktif yang truk / container-nya sudah keluar pabrik, sama dengan filter "Sudah keluar" halaman Security
+     * (kumulatif): gate out tercatat, atau tiba sebelum GateController::ASSUMED_OUT_BEFORE tanpa gate out (dianggap
+     * keluar). Truk / container yang dibatalkan tidak dihitung. Truk gabungan: semua SP di truk itu.
+     */
+    private function outExports(): array
+    {
+        return $this->withTripExports($this->outRows());
+    }
+
+    // baris cont truk / container yang sudah keluar (lihat outExports)
+    private function outRows()
+    {
+        $cols = Schema::getColumnListing('cont');
+        if (!in_array('gate_out_at', $cols, true)) {
+            return collect();
+        }
+        $rows = ContCancel::active(DB::table('cont'))
+            ->join('export', 'export.exportpk', '=', 'cont.exportpk')
+            ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
+            ->when(in_array('gate_cancel_at', $cols, true), fn($q) => $q->whereNull('cont.gate_cancel_at'))
+            ->where(fn($q) => $q->whereNotNull('cont.gate_out_at')
+                ->orWhere('cont.actcontdate', '<', GateController::ASSUMED_OUT_BEFORE))
+            ->get(array_merge(['cont.contpk', 'cont.exportpk'], LclTrip::ready() ? ['cont.' . GateController::TRIP_COLUMN . ' as trip'] : []));
+        return $rows;
+    }
+
+    /**
+     * Jumlah truk / container (bukan SP) dari baris cont: truk gabungan dihitung satu (kunci = SP induk, cont.gate_trip),
+     * hanya yang punya minimal satu SP di $exportpks (SP aktif sesuai filter toolbar). Sama dengan jumlah kartu di Security.
+     */
+    private function countUnits($rows, array $exportpks): int
+    {
+        $keep = array_flip($exportpks);
+        $units = [];
+        foreach ($rows as $r) {
+            $units[(int) ($r->trip ?? 0) > 0 ? (int) $r->trip : (int) $r->contpk][] = (int) $r->exportpk;
+        }
+        $trips = array_keys($units);
+        // SP anggota truk gabungan (data tiba / keluar di SP induk)
+        if (LclTrip::ready() && $trips) {
+            foreach (ContCancel::active(DB::table('cont'))->whereIn(GateController::TRIP_COLUMN, $trips)
+                ->get([GateController::TRIP_COLUMN . ' as trip', 'exportpk']) as $m) {
+                $units[(int) $m->trip][] = (int) $m->exportpk;
+            }
+        }
+        return count(array_filter($units, fn($sps) => (bool) array_intersect_key(array_flip($sps), $keep)));
+    }
+
+    // exportpk dari baris cont + SP aktif lain di truk gabungan yang sama (cont.gate_trip = contpk induk; data truk di induk)
+    private function withTripExports($rows): array
+    {
+        $exports = $rows->pluck('exportpk');
+        $trips = $rows->map(fn($r) => (int) ($r->trip ?? 0) > 0 ? (int) $r->trip : (int) $r->contpk)->unique()->values();
+        if (LclTrip::ready() && $trips->isNotEmpty()) {
+            $exports = $exports->merge(ContCancel::active(DB::table('cont'))
+                ->join('export', 'export.exportpk', '=', 'cont.exportpk')
+                ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
+                ->whereIn('cont.' . GateController::TRIP_COLUMN, $trips->all())
+                ->pluck('cont.exportpk'));
+        }
+        return $exports->map(fn($x) => (int) $x)->unique()->values()->all();
     }
 
     // tanda "Satu truk (LCL)" di list: SP lain yang digabung ke truk yang sama (cont.gate_trip), lihat truckSave
@@ -3017,7 +3175,23 @@ class ShipplanController extends Controller
         $isMerged = fn($q) => $q->where('export.remark', 'like', '%Digabung ke SP%');
         $notMerged = fn($q) => $q->where(fn($w) => $w->whereNull('export.remark')->orWhere('export.remark', 'not like', '%Digabung ke SP%'));
 
-        if ($status == 1) {
+        // kartu ringkasan yang diklik (card): cancel / gabung = hanya SP itu (mengalahkan filter Status), truk = SP aktif satu
+        // truk / container dengan SP lain,
+        // belum = SP aktif yang masih punya carton belum di-load (filter carton di getListExportGrouped)
+        $card = $request->input('card');
+        if ($card === 'cancel') {
+            $query->where('export.stscancel', 1)->where($notMerged);
+        } elseif ($card === 'gabung') {
+            $query->where('export.stscancel', 1)->where($isMerged);
+        } elseif ($card === 'belum') {
+            $query->where($notCancelled);
+        } elseif ($card === 'keluar') {
+            $query->where($notCancelled)->whereIn('export.exportpk', $this->outExports() ?: [0]);
+        } elseif ($card === 'area') {
+            $query->where($notCancelled)->whereIn('export.exportpk', $this->inAreaExports() ?: [0]);
+        } elseif ($card === 'truk') {
+            $query->where($notCancelled)->whereIn('export.exportpk', $this->sharedTruckExports() ?: [0]);
+        } elseif ($status == 1) {
             // PLAN
             $query->whereNotNull('export.vassalpk')
                 ->whereNull('export.exdate')
