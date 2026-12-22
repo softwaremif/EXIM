@@ -199,7 +199,7 @@
         /* ================= STAT CARDS (ringkasan + filter kartu) ================= */
         .sp-stats {
             display: grid;
-            grid-template-columns: minmax(0, 2fr) minmax(0, 4fr) minmax(0, 2fr);
+            grid-template-columns: minmax(0, 2fr) minmax(0, 5fr) minmax(0, 2fr);
             gap: 14px;
             margin-bottom: 20px;
         }
@@ -343,6 +343,7 @@
 
         .sp-tone-blue { --tone: #2F6FED; --tone-soft: #EAF2FF; }
         .sp-tone-green { --tone: #12A150; --tone-soft: #E9F9EE; }
+        .sp-tone-rose { --tone: #C01048; --tone-soft: #FFF1F3; }
         .sp-tone-orange { --tone: #DC6803; --tone-soft: #FFFAEB; }
         .sp-tone-indigo { --tone: #444CE7; --tone-soft: #EEF4FF; }
         .sp-tone-gray { --tone: #475467; --tone-soft: #F2F4F7; }
@@ -3964,10 +3965,10 @@
             }
 
             // kartu ringkasan sebagai filter (menggantikan checkbox Tampilkan cancel / Tampilkan gabung / Belum di-load):
-            // '' = SP aktif (cancel & gabung disembunyikan), 'cancel', 'gabung', 'area' (truk / container di area MIF), 'keluar' (sudah keluar pabrik), 'truk' (satu truk / container), 'belum'. Disimpan per browser (spCard).
+            // '' = SP aktif (cancel & gabung disembunyikan), 'cancel', 'gabung', 'area' (truk / container di area MIF), 'keluar' (sudah keluar pabrik), 'truk' (satu truk / container), 'belum', 'kosong' (0 carton). Disimpan per browser (spCard).
             let spCard = '';
             try { spCard = localStorage.getItem('spCard') || ''; } catch (e) {}
-            if (!['', 'cancel', 'gabung', 'area', 'keluar', 'truk', 'belum'].includes(spCard)) spCard = '';
+            if (!['', 'cancel', 'gabung', 'area', 'keluar', 'truk', 'belum', 'kosong'].includes(spCard)) spCard = '';
             window.spCardParams = function() {
                 return { card: spCard, show_cancel: '0', show_merge: '0', belum_load: spCard === 'belum' ? '1' : '0' };
             };
@@ -4008,6 +4009,7 @@
                         document.getElementById('statCancel').textContent = numberFormat(d.cancel || 0);
                         document.getElementById('statGabung').textContent = numberFormat(d.gabung || 0);
                         document.getElementById('statBelum').textContent = numberFormat(d.belum || 0);
+                        document.getElementById('statKosong').textContent = numberFormat(d.kosong || 0);
                         document.getElementById('statTruk').textContent = numberFormat(d.truk || 0);
                         document.getElementById('statArea').textContent = numberFormat(d.area || 0);
                         document.getElementById('statKeluar').textContent = numberFormat(d.keluar || 0);
@@ -8190,7 +8192,7 @@
 
                 {{-- ================= RINGKASAN (ShipplanController::getExportStats, semua shipment sesuai filter toolbar) =================
                      Tiga kelompok: Ringkasan (SP aktif, total qty), Muat & posisi truk, Tidak aktif. Klik kartu = filter daftar
-                     di bawah (card): SP Aktif = bawaan, Belum di-load, Di area MIF, Sudah keluar, Satu truk / container,
+                     di bawah (card): SP Aktif = bawaan, Belum ada carton, Belum di-load, Di area MIF, Sudah keluar, Satu truk / container,
                      Cancel, Gabung PO; klik lagi kartu yang aktif = kembali ke SP Aktif.
                      Di area MIF & Sudah keluar menampilkan jumlah truk / container (seperti Security), filternya tetap SP. Pilihan disimpan per browser (spCard). --}}
                 <div class="sp-stats" role="group" aria-label="Ringkasan & filter shipment plan">
@@ -8199,22 +8201,27 @@
                         <div class="sp-stats-grid">
                             <button type="button" class="sp-stat-card sp-tone-blue" data-sp-card="" aria-pressed="false" title="Klik untuk menampilkan semua SP aktif (tampilan bawaan)">
                                 <span class="sp-stat-top"><i class="bi bi-clipboard-data"></i><span class="sp-stat-label">SP Aktif</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
-                                <span class="sp-stat-value" id="statTotalPlan">–</span>
-                                <span class="sp-stat-hint">Semua SP berjalan, tanpa cancel & gabung PO</span>
+                                <span class="sp-stat-value"><span id="statTotalPlan">–</span> <small>SP</small></span>
+                                <span class="sp-stat-hint">Tanpa cancel &amp; gabung PO</span>
                             </button>
                             <div class="sp-stat-card sp-stat-card--static sp-tone-green">
                                 <span class="sp-stat-top"><i class="bi bi-graph-up"></i><span class="sp-stat-label">Total Qty</span></span>
                                 <span class="sp-stat-value"><span id="statTotalQty">–</span> <small>pcs</small></span>
-                                <span class="sp-stat-hint">Jumlah qty order PO di SP aktif</span>
+                                <span class="sp-stat-hint">Qty order PO di SP aktif</span>
                             </div>
                         </div>
                     </section>
                     <section class="sp-stats-group sp-stats-group--flow">
                         <h3 class="sp-stats-title">Muat &amp; posisi truk / container <span>klik kartu untuk filter</span></h3>
                         <div class="sp-stats-grid">
+                            <button type="button" class="sp-stat-card sp-tone-rose" data-sp-card="kosong" aria-pressed="false" title="SP aktif yang belum punya carton packing list sama sekali (0 carton dari finishing)">
+                                <span class="sp-stat-top"><i class="bi bi-inbox"></i><span class="sp-stat-label">Belum ada carton</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
+                                <span class="sp-stat-value"><span id="statKosong">–</span> <small>SP</small></span>
+                                <span class="sp-stat-hint">0 carton packing list</span>
+                            </button>
                             <button type="button" class="sp-stat-card sp-tone-orange" data-sp-card="belum" aria-pressed="false" title="SP aktif yang masih punya carton plan finishing belum di-load ke truk / container">
                                 <span class="sp-stat-top"><i class="bi bi-box-seam"></i><span class="sp-stat-label">Belum di-load</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
-                                <span class="sp-stat-value" id="statBelum">–</span>
+                                <span class="sp-stat-value"><span id="statBelum">–</span> <small>SP</small></span>
                                 <span class="sp-stat-hint">Masih ada carton plan belum dimuat</span>
                             </button>
                             <button type="button" class="sp-stat-card sp-tone-indigo" data-sp-card="area" aria-pressed="false" title="Jumlah truk / container yang sudah tiba (gate in / jam tiba dicatat) dan belum keluar pabrik, sama dengan Di area MIF di Security. Klik untuk menampilkan SP-nya.">
@@ -8229,7 +8236,7 @@
                             </button>
                             <button type="button" class="sp-stat-card sp-tone-teal" data-sp-card="truk" aria-pressed="false" title="SP aktif yang dimuat bersama SP lain dalam satu truk LCL / container gabungan">
                                 <span class="sp-stat-top"><i class="bi bi-truck"></i><span class="sp-stat-label">Satu truk / container</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
-                                <span class="sp-stat-value" id="statTruk">–</span>
+                                <span class="sp-stat-value"><span id="statTruk">–</span> <small>SP</small></span>
                                 <span class="sp-stat-hint">Dimuat bersama SP lain</span>
                             </button>
                         </div>
@@ -8239,12 +8246,12 @@
                         <div class="sp-stats-grid">
                             <button type="button" class="sp-stat-card sp-tone-red" data-sp-card="cancel" aria-pressed="false" title="SP yang di-cancel (bukan karena Gabung Shipment)">
                                 <span class="sp-stat-top"><i class="bi bi-x-octagon"></i><span class="sp-stat-label">Cancel</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
-                                <span class="sp-stat-value" id="statCancel">–</span>
+                                <span class="sp-stat-value"><span id="statCancel">–</span> <small>SP</small></span>
                                 <span class="sp-stat-hint">SP dibatalkan</span>
                             </button>
                             <button type="button" class="sp-stat-card sp-tone-purple" data-sp-card="gabung" aria-pressed="false" title="SP asal yang PO / OP-nya sudah dipindah ke SP lain lewat Gabung Shipment (otomatis Cancel, catatan &quot;Digabung ke SPxxxx&quot;)">
                                 <span class="sp-stat-top"><i class="bi bi-intersect"></i><span class="sp-stat-label">Gabung PO</span><i class="bi bi-funnel-fill sp-stat-on" aria-hidden="true"></i></span>
-                                <span class="sp-stat-value" id="statGabung">–</span>
+                                <span class="sp-stat-value"><span id="statGabung">–</span> <small>SP</small></span>
                                 <span class="sp-stat-hint">PO dipindah ke SP lain</span>
                             </button>
                         </div>

@@ -117,6 +117,11 @@ class ShipplanController extends Controller
                 ->filter(fn($p) => $p['remaining'] > 0)->keys()->all();
             $exportQuery->whereIn('sub.exportpk', $keep ?: [0]);
         }
+        // kartu "Belum ada carton": SP aktif yang belum punya carton packing list sama sekali (plan & di-load 0)
+        if ($request->input('card') === 'kosong') {
+            $keep = self::zeroCartonExports((clone $exportQuery)->pluck('exportpk'));
+            $exportQuery->whereIn('sub.exportpk', $keep ?: [0]);
+        }
 
         $total = DB::query()->fromSub(clone $exportQuery, 'exp')->count();
 
@@ -179,6 +184,7 @@ class ShipplanController extends Controller
      * (cari, buyer, shipment method, Ex-Factory, ECA, akses grup); filter Status & kartu yang diklik tidak ikut.
      *   total  SP aktif (bukan cancel / gabung), qty = total qty PO SP aktif
      *   cancel SP cancel biasa, gabung = SP asal hasil Gabung Shipment, belum = SP aktif yang masih punya carton belum di-load,
+     *   kosong = SP aktif yang belum punya carton packing list sama sekali (0 carton)
      *   truk = SP aktif yang satu truk LCL / container dengan SP lain (cont.gate_trip), area = JUMLAH TRUK / CONTAINER di area MIF,
      *   keluar = JUMLAH TRUK / CONTAINER sudah keluar pabrik (gate out / dianggap keluar); truk gabungan dihitung satu
      */
@@ -195,14 +201,16 @@ class ShipplanController extends Controller
         $merged = fn($x) => (int) $x->stscancel === 1 && stripos((string) $x->remark, 'Digabung ke SP') !== false;
         $active = $rows->filter(fn($x) => (int) $x->stscancel !== 1);
         $activeIds = $active->pluck('exportpk')->map(fn($x) => (int) $x)->all();
-        $belum = $active->isEmpty() ? 0 : StuffingProgress::planForExports($active->pluck('exportpk'))
-            ->filter(fn($p) => $p['remaining'] > 0)->count();
+        $plan = $active->isEmpty() ? collect() : StuffingProgress::planForExports($active->pluck('exportpk'));
+        $belum = $plan->filter(fn($p) => $p['remaining'] > 0)->count();
+        $kosong = collect($activeIds)->filter(fn($id) => (int) (($plan[$id]['plan'] ?? 0) + ($plan[$id]['loaded'] ?? 0)) === 0)->count();
         return response()->json([
             'total'  => $active->count(),
             'qty'    => (float) $active->sum('qty'),
             'cancel' => $rows->filter(fn($x) => (int) $x->stscancel === 1 && !$merged($x))->count(),
             'gabung' => $rows->filter($merged)->count(),
             'belum'  => $belum,
+            'kosong' => $kosong,
             // di area MIF & sudah keluar: jumlah truk / container (seperti Security); klik kartu = filter SP-nya
             'keluar' => $this->countUnits($this->outRows(), $activeIds),
             'area'   => $this->countUnits($this->inAreaRows(), $activeIds),
@@ -238,6 +246,17 @@ class ShipplanController extends Controller
             $po->pcs_load = $x['pcs'] ?? 0;
         }
         return $rows->groupBy('exportpk')->map(fn($g) => $g->values()->all())->all();
+    }
+
+    // SP yang belum punya carton packing list sama sekali (StuffingProgress: plan 0 & di-load 0)
+    private static function zeroCartonExports($exportpks): array
+    {
+        $ids = collect($exportpks)->map(fn($x) => (int) $x)->filter()->unique()->values();
+        if ($ids->isEmpty()) {
+            return [];
+        }
+        $plan = StuffingProgress::planForExports($ids);
+        return $ids->filter(fn($id) => (int) (($plan[$id]['plan'] ?? 0) + ($plan[$id]['loaded'] ?? 0)) === 0)->values()->all();
     }
 
     /**
@@ -3183,7 +3202,7 @@ class ShipplanController extends Controller
             $query->where('export.stscancel', 1)->where($notMerged);
         } elseif ($card === 'gabung') {
             $query->where('export.stscancel', 1)->where($isMerged);
-        } elseif ($card === 'belum') {
+        } elseif ($card === 'belum' || $card === 'kosong') {
             $query->where($notCancelled);
         } elseif ($card === 'keluar') {
             $query->where($notCancelled)->whereIn('export.exportpk', $this->outExports() ?: [0]);
