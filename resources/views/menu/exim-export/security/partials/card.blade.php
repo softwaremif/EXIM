@@ -35,7 +35,7 @@
         $etaText = 'Dibatalkan ' . $c->cancelled_at->format('H:i') . ' · ' . $c->cancelled_at->isoFormat('D MMM');
         $action = '';
     } elseif ($c->status === 'departed' && !empty($c->assumed_out)) {
-        // tiba sebelum ASSUMED_OUT_BEFORE, tidak tercatat gate out (GateController::markAssumedOut)
+        // tiba sebelum assumedOutCutoff() (sebelum ASSUMED_OUT_BEFORE / > 7 hari lalu), tidak tercatat gate out (GateController::markAssumedOut)
         $etaText = null;   // tampil di blok jam (Keluar: dianggap keluar)
         $action = 'Lihat data';
     } elseif ($c->status === 'departed') {

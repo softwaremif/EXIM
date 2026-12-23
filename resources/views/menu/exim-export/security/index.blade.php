@@ -199,7 +199,7 @@
                         @foreach ($keluarFilters as $key => $label)
                             <a class="sg-chip {{ (string) $keluar === (string) $key ? 'is-active' : '' }}"
                                 href="{{ route('security.gate.index', array_filter(['filter' => $filter, 'keluar' => $key, 'q' => $q])) }}"
-                                @if ($key === 'dianggap') title="Tiba sebelum {{ $assumedBefore->isoFormat('D MMM YYYY') }} & tidak tercatat gate out" @endif
+                                @if ($key === 'dianggap') title="Tiba lebih dari {{ $assumedDays ?? 7 }} hari lalu (atau sebelum {{ $assumedBefore->isoFormat('D MMM YYYY') }}) & tidak tercatat gate out" @endif
                                 @if ((string) $keluar === (string) $key) aria-current="true" @endif>
                                 {{ $label }} <span class="sg-chip__count">{{ $keluarCounts[$key] ?? 0 }}</span>
                             </a>

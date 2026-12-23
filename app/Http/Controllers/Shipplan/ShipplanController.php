@@ -311,7 +311,7 @@ class ShipplanController extends Controller
      * SP aktif yang truk / container-nya sedang di area MIF, sama dengan filter "Di area MIF" halaman Security
      * (GateController): sudah gate in (actcontdate) atau jam tiba sudah dicatat (gate_arrive_at, form belum disimpan),
      * belum gate out, tidak dibatalkan security (gate_cancel_at) / EXIM (ContCancel). Tiba sebelum
-     * GateController::ASSUMED_OUT_BEFORE tanpa gate out dianggap sudah keluar. Truk gabungan: semua SP di truk itu.
+     * GateController::assumedOutCutoff() (sebelum ASSUMED_OUT_BEFORE / > 7 hari lalu) tanpa gate out dianggap sudah keluar. Truk gabungan: semua SP di truk itu.
      * Rentang sama dengan daftar Security (GateController::containerQuery): gate in 7 hari terakhir, belum gate in = ECA
      * 30 hari lalu s/d 7 hari ke depan.
      */
@@ -329,7 +329,7 @@ class ShipplanController extends Controller
             return [];
         }
         $today = \Carbon\Carbon::today();
-        $since = max(\Carbon\Carbon::parse(GateController::ASSUMED_OUT_BEFORE), $today->copy()->subDays(7))->format('Y-m-d');
+        $since = GateController::assumedOutCutoff()->format('Y-m-d');   // lebih lama tanpa gate out: dianggap sudah keluar
         $rows = ContCancel::active(DB::table('cont'))
             ->join('export', 'export.exportpk', '=', 'cont.exportpk')
             ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
@@ -348,7 +348,7 @@ class ShipplanController extends Controller
 
     /**
      * SP aktif yang truk / container-nya sudah keluar pabrik, sama dengan filter "Sudah keluar" halaman Security
-     * (kumulatif): gate out tercatat, atau tiba sebelum GateController::ASSUMED_OUT_BEFORE tanpa gate out (dianggap
+     * (kumulatif): gate out tercatat, atau tiba sebelum GateController::assumedOutCutoff() tanpa gate out (dianggap
      * keluar). Truk / container yang dibatalkan tidak dihitung. Truk gabungan: semua SP di truk itu.
      */
     private function outExports(): array
@@ -368,7 +368,7 @@ class ShipplanController extends Controller
             ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
             ->when(in_array('gate_cancel_at', $cols, true), fn($q) => $q->whereNull('cont.gate_cancel_at'))
             ->where(fn($q) => $q->whereNotNull('cont.gate_out_at')
-                ->orWhere('cont.actcontdate', '<', GateController::ASSUMED_OUT_BEFORE))
+                ->orWhere('cont.actcontdate', '<', GateController::assumedOutCutoff()))
             ->get(array_merge(['cont.contpk', 'cont.exportpk'], LclTrip::ready() ? ['cont.' . GateController::TRIP_COLUMN . ' as trip'] : []));
         return $rows;
     }

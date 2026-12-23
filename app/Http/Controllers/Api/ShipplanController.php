@@ -106,12 +106,15 @@ class ShipplanController extends Controller
         $last = $gate::withTripMembers(DB::table($table . ' as s')->joinSub($latest, 'x', 'x.stfpk', '=', 's.stfpk')
             ->join('cont', 'cont.contpk', '=', 's.contpk')->whereNull('cont.gate_out_at')
             ->get(['s.contpk', 'cont.exportpk', 's.mif', 's.status', 's.tujuan_mif', 's.keluar_at']))->keyBy('contpk');
-        $incoming = $last->filter(fn($r) => $r->status === 'pindah' && !$active->contains('contpk', $r->contpk))
+        // tiba sebelum GateController::assumedOutCutoff() tanpa gate out: dianggap sudah keluar, tidak ikut incoming / waiting
+        $cutoff = $gate::assumedOutCutoff();
+        $old = DB::table('cont')->whereIn('contpk', $last->pluck('contpk'))->where('actcontdate', '<', $cutoff)->pluck('contpk')->map(fn($x) => (int) $x);
+        $incoming = $last->filter(fn($r) => $r->status === 'pindah' && !$active->contains('contpk', $r->contpk) && !$old->contains((int) $r->contpk))
             ->map(fn($r) => ['contpk' => (int) $r->contpk, 'exportpk' => (int) $r->exportpk, 'mif' => (int) $r->mif, 'tujuan_mif' => (int) $r->tujuan_mif, 'at' => $r->keluar_at])
             ->values();
         $waiting = \App\Services\ContCancel::active(DB::table('cont'))->join('export', 'export.exportpk', '=', 'cont.exportpk')
             ->whereNotNull('cont.actcontdate')->whereNull('cont.gate_out_at')
-            ->where('cont.actcontdate', '>=', now()->subDays(14))
+            ->where('cont.actcontdate', '>=', $cutoff)
             ->where(fn($q) => $q->whereNull('cont.gate_result')->orWhere('cont.gate_result', '<>', 0))
             ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
             ->whereNotIn('cont.contpk', $active->pluck('contpk'))

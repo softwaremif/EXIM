@@ -27,6 +27,7 @@ class GateController extends Controller
     // Gate dipakai penuh). Harus sama dengan FinishgoodStuffingController::SUSULAN_BEFORE di sistem Packing, supaya jumlah
     // "Sudah keluar" di Security Gate & tab Container Finish Good Stuffing sama (carton-nya disusulkan manual di Packing).
     const ASSUMED_OUT_BEFORE = '2026-12-01';
+    const ASSUMED_OUT_DAYS = 7;   // tiba lebih dari 7 hari lalu tanpa gate out: dianggap sudah keluar (assumedOutCutoff)
     const GUSER_IT = 34;   // IT boleh membuka Security Gate; akun IT bukan pos security, jadi tidak dibatasi MIF
     const CHUNK_SIZE = 2 * 1024 * 1024;      // potongan upload maks 2 MB (lebih kecil kalau batas PHP server lebih kecil, chunkSize())
     const MAX_FOTO_BYTES = 10 * 1024 * 1024;
@@ -394,7 +395,7 @@ class GateController extends Controller
             $counts[$key] = $all->filter(fn($c) => $this->matchesFilter($c, $key))->count();
         }
 
-        // rincian Sudah keluar: gate out tercatat / dianggap keluar (tiba < ASSUMED_OUT_BEFORE); total tetap di "Sudah keluar"
+        // rincian Sudah keluar: gate out tercatat / dianggap keluar (tiba < assumedOutCutoff()); total tetap di "Sudah keluar"
         $keluar = $filter === 'departed' ? (string) $request->query('keluar', '') : '';
         $keluar = array_key_exists($keluar, self::KELUAR_FILTERS) ? $keluar : '';
         $keluarCounts = [];
@@ -459,6 +460,7 @@ class GateController extends Controller
             'keluarFilters' => $filter === 'departed' ? self::KELUAR_FILTERS : [],
             'keluarCounts'  => $keluarCounts,
             'assumedBefore' => Carbon::parse(self::ASSUMED_OUT_BEFORE),
+            'assumedDays'   => self::ASSUMED_OUT_DAYS,
             'q'          => $q,
             'selected'   => $selected,
             'editing'    => $editing,
@@ -1816,8 +1818,9 @@ class GateController extends Controller
                 if (in_array('gate_out_at', $this->contColumns(), true)) {
                     $q->orWhereNotNull('cont.gate_out_at');
                 }
-                // tiba sebelum ASSUMED_OUT_BEFORE: dianggap sudah keluar (markAssumedOut), ikut kumulatif
-                $q->orWhere('cont.actcontdate', '<', self::ASSUMED_OUT_BEFORE);
+                // tiba sebelum assumedOutCutoff() (sebelum ASSUMED_OUT_BEFORE / > 7 hari lalu): dianggap sudah keluar
+                // (markAssumedOut), ikut kumulatif
+                $q->orWhere('cont.actcontdate', '<', self::assumedOutCutoff());
             }))
             ->select($cols);
     }
@@ -1901,13 +1904,25 @@ class GateController extends Controller
         return $c;
     }
 
-    // Daftar container (halaman Security & api/gateContainers): sudah tiba sebelum ASSUMED_OUT_BEFORE tapi tidak tercatat
+    /**
+     * Batas "dianggap sudah keluar": tiba (gate in) sebelum tanggal ini tanpa gate out = sudah keluar, yaitu tiba sebelum
+     * ASSUMED_OUT_BEFORE atau lebih dari ASSUMED_OUT_DAYS hari lalu. Dipakai daftar Security, kartu Shipment Plan,
+     * halaman Pintu & api/dockBoard supaya hitungannya sama.
+     */
+    public static function assumedOutCutoff(): Carbon
+    {
+        $fixed = Carbon::parse(self::ASSUMED_OUT_BEFORE);
+        $days = Carbon::today()->subDays(self::ASSUMED_OUT_DAYS);
+        return $fixed->gt($days) ? $fixed : $days;
+    }
+
+    // Daftar container (halaman Security & api/gateContainers): sudah tiba sebelum assumedOutCutoff() tapi tidak tercatat
     // gate out -> dihitung "Sudah keluar" ($c->assumed_out). Detail container tetap memakai decorate() biasa (data bisa dilengkapi).
     protected function markAssumedOut($c)
     {
         $c->assumed_out = false;
         if (in_array($c->status, ['arrived', 'rejected'], true) && $c->arrived_at
-            && $c->arrived_at->lt(Carbon::parse(self::ASSUMED_OUT_BEFORE))) {
+            && $c->arrived_at->lt(self::assumedOutCutoff())) {
             $c->status = 'departed';
             $c->assumed_out = true;
             $c->sort_key = '5|' . (9999999999 - $c->arrived_at->timestamp) . '|' . str_pad($c->contpk, 10, '0', STR_PAD_LEFT);
@@ -2981,6 +2996,7 @@ class GateController extends Controller
                 ->where('s.status', 'pindah')
                 ->where(fn($q) => $q->whereNull('s.aktif')->orWhere('s.aktif', '<>', 1))
                 ->whereNull('cont.gate_out_at')
+                ->where('cont.actcontdate', '>=', self::assumedOutCutoff())   // lebih lama: dianggap sudah keluar
                 ->orderByDesc('s.keluar_at')
                 ->get(['s.contpk', 's.mif', 's.tujuan_mif', 's.keluar_at', 'cont.contno', 'cont.nopol', 'cont.type']);
         } catch (\Throwable $e) {
@@ -3084,13 +3100,16 @@ class GateController extends Controller
      * Papan pintu (halaman Pintu): [mif => ['doors' => [pintu => container|null], 'incoming' => [...], 'waiting' => [...]]]
      *   incoming  kunjungan terakhir "pindah" ke MIF itu, belum di pintu & belum keluar pabrik
      *   waiting   sudah gate in & lulus, belum keluar, tidak di pintu & tidak sedang pindah (posisi: MIF kunjungan
-     *             terakhir, atau pos security yang mencatat gate in); maks. 14 hari sejak gate in
+     *             terakhir, atau pos security yang mencatat gate in); tiba sebelum assumedOutCutoff() = dianggap
+     *             sudah keluar, tidak ikut (incoming / waiting / done / unplaced). Container yang masih tercatat di
+     *             pintu (aktif) tetap tampil: pintunya masih terkunci sampai dikosongkan / keluar.
      * Container yang posisinya tidak diketahui masuk ke ['unplaced'].
      */
     protected function doorBoard(): array
     {
         $cols = ['s.stfpk', 's.contpk', 's.mif', 's.pintu', 's.masuk_at', 's.keluar_at', 's.tujuan_mif', 's.status',
-            'cont.contno', 'cont.type', 'cont.nopol', 'cont.exportpk', 'export.buyer'];
+            'cont.contno', 'cont.type', 'cont.nopol', 'cont.exportpk', 'cont.actcontdate', 'export.buyer'];
+        $cutoff = self::assumedOutCutoff();
         $visits = fn() => DB::table(self::STUFFING_TABLE . ' as s')->join('cont', 'cont.contpk', '=', 's.contpk')
             ->join('export', 'export.exportpk', '=', 'cont.exportpk');
         $active = $visits()->where('s.aktif', 1)->get($cols);
@@ -3114,7 +3133,7 @@ class GateController extends Controller
             }
         }
         foreach ($last as $r) {
-            if ($r->status === 'pindah' && isset($board[(int) $r->tujuan_mif])) {
+            if ($r->status === 'pindah' && isset($board[(int) $r->tujuan_mif]) && !($r->actcontdate && Carbon::parse($r->actcontdate)->lt($cutoff))) {
                 $board[(int) $r->tujuan_mif]['incoming'][] = $item($r, $r->keluar_at);
             }
         }
@@ -3123,7 +3142,7 @@ class GateController extends Controller
         // (sama dengan Api\ShipplanController::dockBoard: truk / container yang dibatalkan tidak ikut)
         $waiting = \App\Services\ContCancel::active(DB::table('cont'))->join('export', 'export.exportpk', '=', 'cont.exportpk')
             ->whereNotNull('cont.actcontdate')->whereNull('cont.gate_out_at')
-            ->where('cont.actcontdate', '>=', now()->subDays(14))
+            ->where('cont.actcontdate', '>=', $cutoff)   // lebih lama: dianggap sudah keluar
             ->where(fn($q) => $q->whereNull('cont.gate_result')->orWhere('cont.gate_result', '<>', 0))
             ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
             ->whereNotIn('cont.contpk', $active->pluck('contpk'))
