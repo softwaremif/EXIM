@@ -312,8 +312,8 @@ class ShipplanController extends Controller
      * (GateController): sudah gate in (actcontdate) atau jam tiba sudah dicatat (gate_arrive_at, form belum disimpan),
      * belum gate out, tidak dibatalkan security (gate_cancel_at) / EXIM (ContCancel). Tiba sebelum
      * GateController::ASSUMED_OUT_BEFORE tanpa gate out dianggap sudah keluar. Truk gabungan: semua SP di truk itu.
-     * Rentang sama dengan daftar Security (GateController::containerQuery): gate in sejak ASSUMED_OUT_BEFORE (berapa
-     * hari pun, selama belum gate out), belum gate in = ECA 30 hari lalu s/d 7 hari ke depan.
+     * Rentang sama dengan daftar Security (GateController::containerQuery): gate in 7 hari terakhir, belum gate in = ECA
+     * 30 hari lalu s/d 7 hari ke depan.
      */
     private function inAreaExports(): array
     {
@@ -329,9 +329,7 @@ class ShipplanController extends Controller
             return [];
         }
         $today = \Carbon\Carbon::today();
-        // tanpa batas 7 hari: truk yang sudah lama gate in tapi belum gate out tetap di area (sebelumnya tidak terhitung
-        // di mana pun: bukan "Di area MIF", bukan "Sudah keluar"); tiba sebelum ASSUMED_OUT_BEFORE dianggap sudah keluar
-        $since = \Carbon\Carbon::parse(GateController::ASSUMED_OUT_BEFORE)->format('Y-m-d');
+        $since = max(\Carbon\Carbon::parse(GateController::ASSUMED_OUT_BEFORE), $today->copy()->subDays(7))->format('Y-m-d');
         $rows = ContCancel::active(DB::table('cont'))
             ->join('export', 'export.exportpk', '=', 'cont.exportpk')
             ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
