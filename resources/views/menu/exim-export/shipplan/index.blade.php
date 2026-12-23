@@ -365,11 +365,11 @@
         .sp-tone-purple { --tone: #7A5AF8; --tone-soft: #F4F3FF; }
 
         /* LOADING kartu (shimmer): angka & satuan jadi blok skeleton berkilau, kilau tipis menyapu kartu */
-        .sp-stats.is-loading .sp-stat-card {
+        .sp-stat-card.is-loading {
             overflow: hidden;
         }
 
-        .sp-stats.is-loading .sp-stat-card::after {
+        .sp-stat-card.is-loading::after {
             content: "";
             position: absolute;
             inset: 0;
@@ -379,8 +379,8 @@
             pointer-events: none;
         }
 
-        .sp-stats.is-loading .sp-stat-value > span,
-        .sp-stats.is-loading .sp-stat-value > small {
+        .sp-stat-card.is-loading .sp-stat-value > span,
+        .sp-stat-card.is-loading .sp-stat-value > small {
             display: inline-block;
             min-width: 56px;
             color: transparent !important;
@@ -390,7 +390,7 @@
             animation: spShimmerBg 1.4s linear infinite;
         }
 
-        .sp-stats.is-loading .sp-stat-value > small {
+        .sp-stat-card.is-loading .sp-stat-value > small {
             min-width: 22px;
         }
 
@@ -426,9 +426,9 @@
         }
 
         @media (prefers-reduced-motion: reduce) {
-            .sp-stats.is-loading .sp-stat-card::after { display: none; }
-            .sp-stats.is-loading .sp-stat-value > span,
-            .sp-stats.is-loading .sp-stat-value > small { animation: none; }
+            .sp-stat-card.is-loading::after { display: none; }
+            .sp-stat-card.is-loading .sp-stat-value > span,
+            .sp-stat-card.is-loading .sp-stat-value > small { animation: none; }
         }
 
         .sp-stats-group--off .sp-stat-value {
@@ -4099,31 +4099,47 @@
 
             // angka kartu = semua shipment sesuai filter toolbar (bukan hanya halaman yang tampil)
             let statsSeq = 0, statsTimer = null;
-            // animasi loading di kartu (garis berjalan + angka berdenyut) selama angka sedang dimuat
-            window.setSpStatsLoading = function(on) {
+            // shimmer per kartu selama angkanya dimuat; spinner "Memuat data…" selama masih ada kartu yang dimuat
+            const STAT_FAST = { statTotalPlan: 'total', statTotalQty: 'qty', statCancel: 'cancel', statGabung: 'gabung',
+                statTruk: 'truk', statArea: 'area', statKeluar: 'keluar' };
+            const STAT_CTN = { statBelum: 'belum', statKosong: 'kosong' };   // hitung carton andon (lebih lama), request terpisah
+            const statCard = id => document.getElementById(id)?.closest('.sp-stat-card');
+            function markStats(map, on) {
+                Object.keys(map).forEach(id => statCard(id)?.classList.toggle('is-loading', !!on));
                 const box = document.getElementById('spStats');
                 if (!box) return;
-                box.classList.toggle('is-loading', !!on);
-                box.setAttribute('aria-busy', on ? 'true' : 'false');
+                const busy = !!box.querySelector('.sp-stat-card.is-loading');
+                box.classList.toggle('is-loading', busy);
+                box.setAttribute('aria-busy', busy ? 'true' : 'false');
+            }
+            function fillStats(map, d) {
+                Object.entries(map).forEach(([id, k]) => {
+                    const el = document.getElementById(id);
+                    if (el) el.textContent = numberFormat(d[k] || 0);
+                });
+            }
+            window.setSpStatsLoading = function(on) {
+                markStats(STAT_FAST, on);
+                markStats(STAT_CTN, on);
             };
+            setSpStatsLoading(true);   // buka halaman: shimmer sampai angka pertama datang
             window.loadSpStats = function() {
                 setSpStatsLoading(true);
                 clearTimeout(statsTimer);
                 statsTimer = setTimeout(function() {
                     const seq = ++statsSeq;
-                    $.get("{{ route('shipplan.getExportStats') }}", spFilterParams()).always(function() {
-                        if (seq === statsSeq) setSpStatsLoading(false);
-                    }).done(function(d) {
-                        if (seq !== statsSeq) return;
-                        document.getElementById('statTotalPlan').textContent = numberFormat(d.total || 0);
-                        document.getElementById('statTotalQty').textContent = numberFormat(d.qty || 0);
-                        document.getElementById('statCancel').textContent = numberFormat(d.cancel || 0);
-                        document.getElementById('statGabung').textContent = numberFormat(d.gabung || 0);
-                        document.getElementById('statBelum').textContent = numberFormat(d.belum || 0);
-                        document.getElementById('statKosong').textContent = numberFormat(d.kosong || 0);
-                        document.getElementById('statTruk').textContent = numberFormat(d.truk || 0);
-                        document.getElementById('statArea').textContent = numberFormat(d.area || 0);
-                        document.getElementById('statKeluar').textContent = numberFormat(d.keluar || 0);
+                    const url = "{{ route('shipplan.getExportStats') }}";
+                    const params = spFilterParams();
+                    // kartu cepat (jumlah SP, qty, posisi truk) tampil duluan, kartu carton menyusul
+                    $.get(url, params).done(function(d) {
+                        if (seq === statsSeq) fillStats(STAT_FAST, d);
+                    }).always(function() {
+                        if (seq === statsSeq) markStats(STAT_FAST, false);
+                    });
+                    $.get(url, Object.assign({}, params, { part: 'carton' })).done(function(d) {
+                        if (seq === statsSeq) fillStats(STAT_CTN, d);
+                    }).always(function() {
+                        if (seq === statsSeq) markStats(STAT_CTN, false);
                     });
                 }, 150);
             };

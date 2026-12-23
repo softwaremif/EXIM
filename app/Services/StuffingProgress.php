@@ -20,6 +20,16 @@ use Illuminate\Support\Facades\DB;
 class StuffingProgress
 {
     /**
+     * Tabel pack dengan index `export` (exportpk, exportdtpk, contpk) dipaksa untuk query per shipment:
+     * pada kondisi `exportpk IN (...) AND contpk ...` MySQL 5.7 (andon produksi) memilih scan seluruh tabel
+     * (+3 juta baris, 3-4 detik), dengan index ini < 1 detik.
+     */
+    private static function packByExport()
+    {
+        return DB::connection('mysql_andon')->table(DB::raw('pack FORCE INDEX (`export`)'));
+    }
+
+    /**
      * @param iterable $exportpks
      * @return \Illuminate\Support\Collection exportpk => ['loaded' => int, 'total' => int, 'locked' => int]
      */
@@ -30,8 +40,7 @@ class StuffingProgress
             return collect();
         }
 
-        $packsByExport = DB::connection('mysql_andon')
-            ->table('pack')
+        $packsByExport = self::packByExport()
             ->leftJoin('po', 'po.popk', '=', 'pack.popk')
             ->whereIn('pack.exportpk', $exportpks->all())
             ->whereNotNull('pack.contpk')
@@ -103,8 +112,7 @@ class StuffingProgress
             ->groupBy(fn($r) => $key($r->POno, $r->OP));
 
         // semua carton yang sudah di-load ke container shipment ini (termasuk dari PO di luar shipment = di luar plan)
-        $loadedByExport = DB::connection('mysql_andon')
-            ->table('pack')
+        $loadedByExport = self::packByExport()
             ->leftJoin('po', 'po.popk', '=', 'pack.popk')
             ->whereIn('pack.exportpk', $exportpks->all())
             ->whereNotNull('pack.contpk')->where('pack.contpk', '<>', 0)
@@ -119,18 +127,20 @@ class StuffingProgress
             ->groupBy('exportpk');
 
         // qty pcs di-load per shipment + PO (bukan DISTINCT: setiap baris pack = isi carton per PO / warna)
-        $pcsRows = DB::connection('mysql_andon')
-            ->table('pack')
-            ->whereIn('exportpk', $exportpks->all())
-            ->whereNotNull('contpk')->where('contpk', '<>', 0)
-            ->groupBy('exportpk', 'POno', 'OP')
-            ->selectRaw('exportpk, POno, OP, SUM(pcsp) AS pcs')
+        $pcsRows = self::packByExport()
+            ->whereIn('pack.exportpk', $exportpks->all())
+            ->whereNotNull('pack.contpk')->where('pack.contpk', '<>', 0)
+            ->groupBy('pack.exportpk', 'pack.POno', 'pack.OP')
+            ->selectRaw('pack.exportpk, pack.POno, pack.OP, SUM(pack.pcsp) AS pcs')
             ->get()
             ->groupBy('exportpk');
+        $posByExport = $pos->groupBy('exportpk');
 
-        return $exportpks->mapWithKeys(function ($exportpk) use ($pos, $packs, $key, $empty, $loadedByExport, $pcsRows) {
+        return $exportpks->mapWithKeys(function ($exportpk) use ($posByExport, $packs, $key, $empty, $loadedByExport, $pcsRows) {
             $pcsMine = $pcsRows->get($exportpk, collect());
-            $mine = $pos->where('exportpk', $exportpk);
+            // pcs per PO (POno + OP) dihitung sekali, bukan difilter ulang untuk tiap PO
+            $pcsByPo = $pcsMine->groupBy(fn($r) => $key($r->POno, $r->OP))->map(fn($g) => (int) $g->sum('pcs'));
+            $mine = $posByExport->get($exportpk, collect());
             $loadedRows = $loadedByExport->get($exportpk, collect());
             $loadedKeys = $loadedRows->pluck('ctn_key')->unique();
             $all = collect();
@@ -144,7 +154,7 @@ class StuffingProgress
                     'plan'    => $rows->pluck('ctn_key')->unique()->count(),
                     'loaded'  => $loaded->pluck('ctn_key')->unique()->count(),
                     'stuffed' => $loaded->where('stuffed', 1)->pluck('ctn_key')->unique()->count(),
-                    'pcs'     => (int) $pcsMine->filter(fn($r) => $key($r->POno, $r->OP) === $key($p->POno, $p->OP))->sum('pcs'),
+                    'pcs'     => $pcsByPo->get($key($p->POno, $p->OP), 0),
                 ];
                 $all = $all->merge($rows);
             }

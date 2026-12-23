@@ -18,6 +18,7 @@ use App\Services\TruckArrival;
 use App\Services\StuffingProgress;
 use App\Services\PoSync;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -113,7 +114,7 @@ class ShipplanController extends Controller
 
         // filter "Belum di-load": masih ada carton plan finishing yang belum di-load EXIM (StuffingProgress::planForExports)
         if ($request->input('belum_load') === '1' || $request->input('card') === 'belum') {
-            $keep = StuffingProgress::planForExports((clone $exportQuery)->pluck('exportpk'))
+            $keep = collect(self::cartonSummary((clone $exportQuery)->pluck('exportpk')))
                 ->filter(fn($p) => $p['remaining'] > 0)->keys()->all();
             $exportQuery->whereIn('sub.exportpk', $keep ?: [0]);
         }
@@ -193,6 +194,9 @@ class ShipplanController extends Controller
         $r = $request->duplicate();
         $r->merge(['status' => '', 'card' => '', 'show_cancel' => '1', 'show_merge' => '1']);
         $query = $this->applyExportFilters($this->baseExportQuery(), $r, Session::get('userpk'), Session::get('guserpk'));
+        // part=carton: hanya kartu Belum ada carton & Belum di-load (hitung carton andon, lambat -> request terpisah
+        // supaya kartu lain tampil duluan); selain itu semua kartu kecuali dua kartu carton tsb
+        $carton = $request->input('part') === 'carton';
         $rows = DB::query()->fromSub($query, 'sub')
             ->whereNotNull('sub.exportpk')
             ->groupBy('sub.exportpk')
@@ -201,16 +205,18 @@ class ShipplanController extends Controller
         $merged = fn($x) => (int) $x->stscancel === 1 && stripos((string) $x->remark, 'Digabung ke SP') !== false;
         $active = $rows->filter(fn($x) => (int) $x->stscancel !== 1);
         $activeIds = $active->pluck('exportpk')->map(fn($x) => (int) $x)->all();
-        $plan = $active->isEmpty() ? collect() : StuffingProgress::planForExports($active->pluck('exportpk'));
-        $belum = $plan->filter(fn($p) => $p['remaining'] > 0)->count();
-        $kosong = collect($activeIds)->filter(fn($id) => (int) (($plan[$id]['plan'] ?? 0) + ($plan[$id]['loaded'] ?? 0)) === 0)->count();
+        if ($carton) {
+            $plan = collect(self::cartonSummary($activeIds));
+            return response()->json([
+                'belum'  => $plan->filter(fn($p) => $p['remaining'] > 0)->count(),
+                'kosong' => collect($activeIds)->filter(fn($id) => (int) (($plan[$id]['plan'] ?? 0) + ($plan[$id]['loaded'] ?? 0)) === 0)->count(),
+            ]);
+        }
         return response()->json([
             'total'  => $active->count(),
             'qty'    => (float) $active->sum('qty'),
             'cancel' => $rows->filter(fn($x) => (int) $x->stscancel === 1 && !$merged($x))->count(),
             'gabung' => $rows->filter($merged)->count(),
-            'belum'  => $belum,
-            'kosong' => $kosong,
             // di area MIF & sudah keluar: jumlah truk / container (seperti Security); klik kartu = filter SP-nya
             'keluar' => $this->countUnits($this->outRows(), $activeIds),
             'area'   => $this->countUnits($this->inAreaRows(), $activeIds),
@@ -248,6 +254,29 @@ class ShipplanController extends Controller
         return $rows->groupBy('exportpk')->map(fn($g) => $g->values()->all())->all();
     }
 
+    /**
+     * Ringkasan carton per SP (plan, loaded, remaining dari StuffingProgress::planForExports) untuk kartu
+     * Belum ada carton / Belum di-load & filternya. Hitungan andon ini berat (ratusan ribu baris pack), jadi
+     * di-cache 60 detik per kumpulan SP: klik kartu / filter yang sama berikutnya tidak menghitung ulang.
+     * Hasil: [exportpk => ['plan' => int, 'loaded' => int, 'remaining' => int]]
+     */
+    private static function cartonSummary($exportpks): array
+    {
+        $ids = collect($exportpks)->map(fn($x) => (int) $x)->filter()->unique()->sort()->values();
+        if ($ids->isEmpty()) {
+            return [];
+        }
+        $calc = fn() => StuffingProgress::planForExports($ids)
+            ->map(fn($p) => ['plan' => (int) $p['plan'], 'loaded' => (int) $p['loaded'], 'remaining' => (int) $p['remaining']])
+            ->all();
+        try {
+            return Cache::remember('sp_ctn_sum:' . md5($ids->implode(',')), 60, $calc);
+        } catch (\Throwable $e) {
+            Log::warning('cartonSummary cache: ' . $e->getMessage());
+            return $calc();
+        }
+    }
+
     // SP yang belum punya carton packing list sama sekali (StuffingProgress: plan 0 & di-load 0)
     private static function zeroCartonExports($exportpks): array
     {
@@ -255,7 +284,7 @@ class ShipplanController extends Controller
         if ($ids->isEmpty()) {
             return [];
         }
-        $plan = StuffingProgress::planForExports($ids);
+        $plan = self::cartonSummary($ids);
         return $ids->filter(fn($id) => (int) (($plan[$id]['plan'] ?? 0) + ($plan[$id]['loaded'] ?? 0)) === 0)->values()->all();
     }
 
