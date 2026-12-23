@@ -544,7 +544,7 @@ select.sg-input.form-select { padding-right: 40px; background-color: var(--surfa
 .dk-pane { display: flex; flex-direction: column; gap: var(--space-4); }
 html[data-dk-tab="map"] [data-dk-pane="board"], html[data-dk-tab="board"] [data-dk-pane="map"], html:not([data-dk-tab]) [data-dk-pane="board"] { display: none; }
 
-.dkm { --c-door: #16a34a; --c-long: #d97706; --c-waiting: #2563eb; --c-done: #7c3aed; --c-transit: #ea580c; --c-empty: #94a3b8;
+.dkm { --c-door: #16a34a; --c-long: #d97706; --c-waiting: #2563eb; --c-gate: #0d9488; --c-done: #7c3aed; --c-transit: #ea580c; --c-empty: #94a3b8;
     display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-raised); box-shadow: var(--shadow-raised); overflow: hidden; }
 .dkm__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .dkm__filters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
@@ -640,6 +640,9 @@ html[data-dk-tab="map"] [data-dk-pane="board"], html[data-dk-tab="board"] [data-
 .dkm-truck b { font: 600 12px/1 var(--font-mono); }
 .dkm-truck em { font-style: normal; padding: 1px 5px; border-radius: 999px; background: rgba(255, 255, 255, .25); font: 700 10px/12px var(--font-sans); }
 .dkm-truck.is-done { background: var(--c-done); }
+/* tiba di gerbang, belum gate in (form belum disimpan) */
+.dkm-truck.is-gate, .dkm-f.is-gate i, .dkm-dot.is-gate, .dkm-d__ic.is-gate, .dkm-pill.is-gate { background: var(--c-gate); }
+.dkm__legend i.is-gate { background: var(--c-gate); border-radius: 50%; }
 .dkm-truck.is-transit { background: var(--c-transit); animation: dkm-pulse 1.6s ease-in-out infinite; }
 @keyframes dkm-pulse { 50% { box-shadow: 0 0 0 6px rgba(234, 88, 12, .25), 0 2px 6px rgba(0, 0, 0, .4); } }
 .dkm-stop { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: #3b82f6; color: #fff; border: 2px solid #fff; font: 700 11px/1 var(--font-sans); box-shadow: 0 1px 4px rgba(0, 0, 0, .4); }

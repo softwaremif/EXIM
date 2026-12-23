@@ -3104,6 +3104,8 @@ class GateController extends Controller
      *             sudah keluar, tidak ikut (incoming / waiting / done / unplaced). Container yang masih tercatat di
      *             pintu (aktif) tetap tampil: pintunya masih terkunci sampai dikosongkan / keluar.
      * Container yang posisinya tidak diketahui masuk ke ['unplaced'].
+     * ['arriving']: sudah tiba di gerbang (jam tiba dicatat) tapi form gate in belum disimpan; mif = pos security
+     *             pencatat (atau rencana MIF EXIM), null kalau tidak diketahui. Sama dengan "Di area MIF" Shipment Plan.
      */
     protected function doorBoard(): array
     {
@@ -3118,7 +3120,7 @@ class GateController extends Controller
         $last = \App\Services\ContCancel::active($visits()->joinSub($latest, 'x', 'x.stfpk', '=', 's.stfpk')->whereNull('cont.gate_out_at'))
             ->get($cols)->keyBy('contpk');
 
-        $board = ['unplaced' => []];
+        $board = ['unplaced' => [], 'arriving' => []];
         foreach (self::doors() as $mif => $count) {
             $board[$mif] = ['doors' => array_fill_keys(range(1, $count), null), 'incoming' => [], 'waiting' => [], 'done' => []];
         }
@@ -3169,6 +3171,30 @@ class GateController extends Controller
                 $board[$mif]['waiting'][] = $entry;
             } else {
                 $board['unplaced'][] = $entry;
+            }
+        }
+
+        // tiba di gerbang, form gate in belum disimpan (rentang sama dengan ShipplanController::inAreaRows)
+        if (in_array(self::ARRIVE_COLUMN, $this->contColumns(), true)) {
+            $today = Carbon::today();
+            $arriving = \App\Services\ContCancel::active(DB::table('cont'))->join('export', 'export.exportpk', '=', 'cont.exportpk')
+                ->whereNull('cont.actcontdate')->whereNotNull('cont.' . self::ARRIVE_COLUMN)->whereNull('cont.gate_out_at')
+                ->when(in_array('gate_cancel_at', $this->contColumns(), true), fn($q) => $q->whereNull('cont.gate_cancel_at'))
+                ->where(fn($q) => $q->whereNull('export.stscancel')->orWhere('export.stscancel', '<>', 1))
+                ->whereBetween('export.contdate', [$today->copy()->subDays(30)->toDateString(), $today->copy()->addDays(7)->toDateString()])
+                ->when($this->tripReady(), fn($q) => $q->where(fn($w) => $w->whereNull('cont.' . self::TRIP_COLUMN)
+                    ->orWhere('cont.' . self::TRIP_COLUMN, '<', 0)->orWhereColumn('cont.' . self::TRIP_COLUMN, 'cont.contpk')))
+                ->orderBy('cont.' . self::ARRIVE_COLUMN)
+                ->get(array_merge(['cont.contpk', 'cont.contno', 'cont.type', 'cont.nopol', 'cont.exportpk', 'cont.gate_userpk',
+                    'cont.' . self::ARRIVE_COLUMN . ' as arrive_at', 'export.buyer'], self::arriveMifReady() ? ['cont.' . self::ARRIVE_MIF_COLUMN . ' as mif_plan'] : []));
+            $logins = DB::connection('mysql_akses')->table('user')
+                ->whereIn('userpk', $arriving->pluck('gate_userpk')->filter()->unique())->pluck('login', 'userpk');
+            foreach ($arriving as $r) {
+                $plan = self::mifPlan($r->mif_plan ?? null);
+                $mif = $this->posMif($logins[$r->gate_userpk] ?? null) ?: ($plan['first'] ?? null);
+                $entry = $item($r, $r->arrive_at);
+                $entry->mif = $mif && isset($board[$mif]) ? $mif : null;
+                $board['arriving'][] = $entry;
             }
         }
         return $board;

@@ -35,6 +35,7 @@
             <div class="dkm__legend" aria-hidden="true">
                 <span><i class="is-door"></i>Di pintu</span>
                 <span><i class="is-long"></i>Di pintu &gt; 4 jam</span>
+                <span><i class="is-gate"></i>Belum gate in</span>
                 <span><i class="is-waiting"></i>Menunggu pintu</span>
                 <span><i class="is-done"></i>Selesai muat</span>
                 <span><i class="is-transit"></i>Pindah MIF</span>
@@ -70,8 +71,8 @@
     const POS = root.dataset.pos ? +root.dataset.pos : null, EDIT_ALL = root.dataset.editAll === '1';
     const canEdit = m => EDIT_ALL || POS === null || POS === m;
     const link = id => root.dataset.link.replace('__CONT__', id);
-    const STATE = { door: 'Di pintu', waiting: 'Menunggu pintu', done: 'Selesai muat', transit: 'Pindah MIF', unplaced: 'Posisi belum diketahui' };
-    const ORDER = ['transit', 'door', 'done', 'waiting', 'unplaced'];
+    const STATE = { door: 'Di pintu', waiting: 'Menunggu pintu', done: 'Selesai muat', transit: 'Pindah MIF', gate: 'Di gerbang · belum gate in', unplaced: 'Posisi belum diketahui' };
+    const ORDER = ['transit', 'door', 'done', 'waiting', 'gate', 'unplaced'];
     const TRUCK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11v9H3zM14 9h4l3 3v3h-7z"/><circle cx="7" cy="17" r="1.8"/><circle cx="17" cy="17" r="1.8"/></svg>';
 
     // ---------- waktu ----------
@@ -196,7 +197,8 @@
     function drawTrucks() {
         lyTruck.clearLayers();
         const stacks = {};
-        trucks.filter(t => t.state !== 'door' && t.state !== 'unplaced' && visible(t)).forEach(t => {
+        // tanpa posisi (posisi belum diketahui / di gerbang tanpa MIF): hanya di daftar
+        trucks.filter(t => t.state !== 'door' && t.state !== 'unplaced' && visible(t) && truckPos(t)).forEach(t => {
             const key = t.state === 'transit' ? 't' + t.from + t.to : 'y' + t.mif;
             const i = stacks[key] = (stacks[key] ?? -1) + 1;
             if (t.state === 'transit') {
@@ -276,6 +278,7 @@
             case 'waiting': return 'Area tunggu MIF ' + t.mif + ' · menunggu pintu sejak ' + tm(t.at);
             case 'done': return 'MIF ' + t.mif + ' · selesai muat ' + tm(t.at) + ', menunggu keluar pabrik';
             case 'transit': return 'Di jalan MIF ' + t.from + ' → MIF ' + t.to + ' · berangkat ' + tm(t.at) + ' (' + dur(t.at) + ')';
+            case 'gate': return 'Tiba di gerbang ' + tm(t.at) + ' (' + dur(t.at) + ')' + (t.mif ? ' · MIF ' + t.mif : '') + ' · form gate in belum disimpan';
             default: return 'Gate in dicatat akun selain security pos. Buka container lalu aktifkan di pintu.';
         }
     }
@@ -284,6 +287,7 @@
         if (!t) { box.hidden = true; return; }
         const plan = t.plan.length > 1 ? 'MIF ' + t.plan.join(' → MIF ') : (t.plan[0] ? 'MIF ' + t.plan[0] : null);
         const steps = [];
+        if (t.state === 'gate') steps.push(['Tiba di gerbang', tm(t.at) + ' · belum gate in']);
         if (t.gate_in) steps.push(['Gate in', tm(t.gate_in)]);
         t.track.forEach(v => steps.push(visitText(v)));
         box.innerHTML = '<div class="dkm-d__head"><span class="dkm-d__ic is-' + t.state + '">' + TRUCK_SVG + '</span>'
@@ -300,7 +304,7 @@
     }
 
     // ---------- daftar & filter ----------
-    const FILTERS = [['all', 'Semua'], ['door', 'Di pintu'], ['waiting', 'Menunggu pintu'], ['done', 'Selesai muat'], ['transit', 'Pindah MIF'], ['multi', 'Muat 2 lokasi']];
+    const FILTERS = [['all', 'Semua'], ['door', 'Di pintu'], ['waiting', 'Menunggu pintu'], ['gate', 'Belum gate in'], ['done', 'Selesai muat'], ['transit', 'Pindah MIF'], ['multi', 'Muat 2 lokasi']];
     const matchF = (t, f) => f === 'all' || (f === 'multi' ? t.multi : t.state === f);
     const visible = t => matchF(t, filter) && (!q || (t.ident + ' ' + t.idship + ' ' + (t.buyer || '')).toLowerCase().includes(q));
     function renderFilters() {
@@ -316,6 +320,7 @@
             case 'waiting': return 'MIF ' + t.mif + ' · tunggu';
             case 'done': return 'MIF ' + t.mif + ' · selesai';
             case 'transit': return 'MIF ' + t.from + ' → ' + t.to;
+            case 'gate': return (t.mif ? 'MIF ' + t.mif + ' · ' : '') + 'gerbang';
             default: return '?';
         }
     }

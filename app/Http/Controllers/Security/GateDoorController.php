@@ -221,6 +221,9 @@ class GateDoorController extends GateController
         foreach ($board['unplaced'] as $c) {
             $add($c, 'unplaced', null);
         }
+        foreach ($board['arriving'] ?? [] as $c) {
+            $add($c, 'gate', $c->mif);   // tiba di gerbang, form gate in belum disimpan
+        }
         if ($trucks) {
             $ids = array_keys($trucks);
             $conts = DB::table('cont')->whereIn('contpk', $ids)->get(array_merge(['contpk', 'contno', 'type', 'nopol', 'actcontdate'],
