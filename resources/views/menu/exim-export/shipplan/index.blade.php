@@ -2513,6 +2513,10 @@
         .sp-title-wrap { display: flex; align-items: center; gap: 10px; }
         .sp-cal-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid #D0D5DD; border-radius: 10px; background: #fff; color: #344054; font-size: 1.05rem; cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
         .sp-cal-btn:hover { background: #EAF2FF; border-color: #84ADFF; color: #2F6FED; }
+        .sp-live-btn { width: auto; gap: 7px; padding: 0 12px; font-size: .82rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
+        .sp-live-dot { width: 8px; height: 8px; border-radius: 50%; background: #17B26A; box-shadow: 0 0 0 0 rgba(23, 178, 106, .5); animation: spLivePing 1.8s ease-out infinite; }
+        @keyframes spLivePing { 80%, 100% { box-shadow: 0 0 0 6px rgba(23, 178, 106, 0); } }
+        @media (prefers-reduced-motion: reduce) { .sp-live-dot { animation: none; } }
         #modalEtaCalendar .modal-content { display: flex; flex-direction: column; }
         .sp-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #EAECF0; background: #fff; }
         .sp-cal-head h5 { font-size: 1rem; font-weight: 700; color: #101828; }
@@ -8299,6 +8303,10 @@
                         <button type="button" class="sp-cal-btn" onclick="openEtaCalendar()" title="Kalender ETA container" aria-label="Kalender ETA container">
                             <i class="bi bi-calendar3"></i>
                         </button>
+                        {{-- live stuffing: layar TV stuffing Packing List (progres per gudang / pintu, realtime), tab baru --}}
+                        <a href="{{ rtrim(config('services.packing.url'), '/') }}/tv/stuffing" target="_blank" rel="noopener" class="sp-cal-btn sp-live-btn" title="Live stuffing per gudang / pintu (layar TV Packing List, tab baru)">
+                            <span class="sp-live-dot" aria-hidden="true"></span> Live stuffing
+                        </a>
                     </div>
                     <div class="modal fade" id="modalEtaCalendar" tabindex="-1" aria-labelledby="modalEtaCalendarTitle" aria-hidden="true">
                         <div class="modal-dialog modal-fullscreen">

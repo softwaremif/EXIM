@@ -1812,6 +1812,10 @@ class GateController extends Controller
                 $q->where(fn($w) => $w->whereNull('cont.actcontdate')
                     ->whereBetween('export.contdate', [$today->copy()->subDays(30)->toDateString(), $today->copy()->addDays(7)->toDateString()]))
                     ->orWhere('cont.actcontdate', '>=', $today->copy()->subDays(7));
+                if (in_array('gate_out_at', $this->contColumns(), true)) {
+                    // masih di area MIF (belum gate out) walau gate in > 7 hari lalu; sebelum ASSUMED_OUT_BEFORE dianggap keluar
+                    $q->orWhere(fn($w) => $w->whereNull('cont.gate_out_at')->where('cont.actcontdate', '>=', self::ASSUMED_OUT_BEFORE));
+                }
                 // filter Sudah keluar: semua truk / container yang pernah keluar (kumulatif, tidak dibatasi 7 hari)
                 if (in_array('gate_out_at', $this->contColumns(), true)) {
                     $q->orWhereNotNull('cont.gate_out_at');
@@ -2819,7 +2823,7 @@ class GateController extends Controller
     }
 
     /**
-     * Label pintu di semua tampilan & pesan: "Dock Timur (P1)" kalau sudah diberi nama, selain itu "Pintu 1".
+     * Label pintu di semua tampilan & pesan: "Pintu Timur (P1)" kalau sudah diberi nama, selain itu "Pintu 1".
      * Nomor pintu tetap yang disimpan di data stuffing.
      */
     public static function doorLabel(int $mif, int $pintu): string

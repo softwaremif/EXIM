@@ -75,13 +75,16 @@ class GateFeedController extends GateController
 
         $media = fn($f) => $f ? asset('public/upload/gate/' . $s->contpk . '/' . $f) : null;
         $at = fn($v) => $v ? Carbon::parse($v)->toDateTimeString() : null;
-        // NRK karyawan tidak dikirim; nama cadangan "NRK xxx" (HRD tidak bisa diakses) diganti "Petugas"
+        // NRK karyawan tidak dikirim; nama cadangan "NRK xxx" (HRD tidak bisa diakses) diganti "Petugas".
+        // foto: link bertanda tangan ke foto HRD (photo), tanpa NRK yang bisa ditebak; karyawan harian lepas tanpa foto
         $person = function ($p) {
             if (!$p) {
                 return null;
             }
             $nama = trim((string) data_get($p, 'nama'));
-            return ['nama' => $nama === '' || str_starts_with($nama, 'NRK ') ? 'Petugas' : $nama, 'depnm' => data_get($p, 'depnm')];
+            $karid = (string) data_get($p, 'karid');
+            return ['nama' => $nama === '' || str_starts_with($nama, 'NRK ') ? 'Petugas' : $nama, 'depnm' => data_get($p, 'depnm'),
+                'foto' => data_get($p, 'src', 'hrd') !== 'hl' ? self::photoLink($karid) : null];
         };
         $people = fn($list) => array_values(array_map($person, $list ?: []));
         $rejected = $s->gate_result !== null && (int) $s->gate_result === 0;
@@ -107,7 +110,11 @@ class GateFeedController extends GateController
         }
         $statusText = ['aktif' => 'Di pintu', 'pindah' => 'Pindah', 'keluar' => 'Keluar pabrik', 'batal' => 'Dibatalkan', 'selesai' => 'Selesai muat', 'diterima' => 'Diterima (pindahan)'];
 
-        return response()->json(['success' => true] + $this->card($s) + [
+        $card = $this->card($s);
+        $pos = $this->spPos(collect($card['sps'])->pluck('exportpk')->all());
+        $card['sps'] = collect($card['sps'])->map(fn($sp) => $sp + ['pos' => $pos[$sp['exportpk']] ?? []])->values();
+
+        return response()->json(['success' => true] + $card + [
             'gate_in' => [
                 'arrive_at'    => $at($s->arrive_at),
                 'arrive_guard' => $person($s->arrive_guard),
@@ -181,6 +188,47 @@ class GateFeedController extends GateController
                 'guards' => $people($s->out_guards),
             ],
         ]);
+    }
+
+    /**
+     * Link foto karyawan HRD untuk layar tanpa login (TV stuffing Packing List): route api.gate.photo bertanda tangan,
+     * berlaku sampai akhir hari berikutnya -- alamat tetap sepanjang hari (cache browser). NRK tidak ada di link:
+     * kode = HMAC NRK (APP_KEY), pasangannya disimpan di cache 2 hari untuk dibaca photo().
+     */
+    protected static function photoLink(string $karid): ?string
+    {
+        if ($karid === '' || !ctype_digit($karid)) {
+            return null;
+        }
+        try {
+            $code = substr(hash_hmac('sha256', 'gate-photo|' . $karid, (string) config('app.key')), 0, 24);
+            \Illuminate\Support\Facades\Cache::put('gate.photo.' . $code, $karid, now()->addDays(2));
+            return \Illuminate\Support\Facades\URL::temporarySignedRoute('api.gate.photo', now()->addDay()->endOfDay(), ['code' => $code]);
+        } catch (\Throwable $e) {
+            return null;   // cache tidak bisa ditulis: tanpa foto (inisial)
+        }
+    }
+
+    // GET api/gatePhoto/{code} (signed): foto karyawan HRD yang sudah dirapikan (GateController::employeePhoto)
+    public function photo($code)
+    {
+        $karid = \Illuminate\Support\Facades\Cache::get('gate.photo.' . $code);
+        abort_unless($karid && ctype_digit((string) $karid), 404);
+        return $this->employeePhoto($karid);
+    }
+
+    // OP / PO tiap SP (poexport) -> [exportpk => [{OP, POno, poref, qty}]]
+    protected function spPos(array $exportpks): array
+    {
+        if (!$exportpks) {
+            return [];
+        }
+        return DB::table('poexport')->whereIn('exportpk', $exportpks)->orderBy('poexportpk')
+            ->get(['exportpk', 'OP', 'POno', 'poref', 'qty'])
+            ->groupBy('exportpk')
+            ->map(fn($g) => $g->map(fn($r) => ['OP' => $r->OP, 'POno' => $r->POno,
+                'poref' => $r->poref && trim($r->poref) !== '-' ? $r->poref : null, 'qty' => (float) $r->qty])->values()->all())
+            ->all();
     }
 
     // "BUDI HARIYANTO" -> "B*** H*******"

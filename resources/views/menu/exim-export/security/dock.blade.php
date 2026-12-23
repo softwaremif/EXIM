@@ -128,7 +128,7 @@
                                 <button type="button" class="sg-btn sg-btn--ghost dk-add__open" data-add-open>@include('menu.exim-export.security.partials.icon', ['name' => 'plus']) Tambah pintu</button>
                                 <div class="dk-add__form" hidden>
                                     <label class="sg-label" for="dkAdd{{ $mif }}">Pintu {{ count($b['doors']) + 1 }} MIF {{ $mif }}</label>
-                                    <input class="sg-input" id="dkAdd{{ $mif }}" maxlength="30" placeholder="Nama (opsional), mis. Dock Timur" autocomplete="off">
+                                    <input class="sg-input" id="dkAdd{{ $mif }}" maxlength="30" placeholder="Nama (opsional), mis. Pintu Timur" autocomplete="off">
                                     <div class="dk-add__btns">
                                         <button type="submit" class="sg-btn sg-btn--primary sg-btn--sm">Simpan</button>
                                         <button type="button" class="sg-btn sg-btn--sm" data-add-cancel>Batal</button>

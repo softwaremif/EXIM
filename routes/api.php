@@ -165,3 +165,6 @@ Route::get('/dockBoard', [ShipplanController::class, 'dockBoard']);
 // daftar truk / container Security Gate (di area MIF & sudah keluar) untuk tab Container sistem stuffing, hanya lihat
 Route::get('/gateContainers', [\App\Http\Controllers\Security\GateFeedController::class, 'list']);
 Route::get('/gateContainers/{contpk}', [\App\Http\Controllers\Security\GateFeedController::class, 'detail'])->where('contpk', '[0-9]+');
+// foto petugas (HRD) untuk layar TV stuffing tanpa login: hanya lewat link bertanda tangan dari gateContainers/{contpk}
+Route::get('/gatePhoto/{code}', [\App\Http\Controllers\Security\GateFeedController::class, 'photo'])->where('code', '[0-9a-f]{24}')
+    ->middleware('signed')->name('api.gate.photo');

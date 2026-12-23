@@ -96,7 +96,7 @@ class ShipplanController extends Controller
         $gate = \App\Http\Controllers\Security\GateController::class;
         $table = $gate::STUFFING_TABLE;
         if (!\Illuminate\Support\Facades\Schema::hasTable($table)) {
-            return response()->json(['success' => false, 'message' => 'Table loading dock belum ada.'], 404);
+            return response()->json(['success' => false, 'message' => 'Tabel riwayat pintu belum ada.'], 404);
         }
         // truk LCL: riwayat pintu dicatat di SP induk, SP anggota ikut posisi SP induk (withTripMembers)
         $active = $gate::withTripMembers(DB::table($table . ' as s')->join('cont', 'cont.contpk', '=', 's.contpk')
