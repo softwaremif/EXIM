@@ -913,6 +913,18 @@ a.sg-step__label { color: inherit; text-decoration: none; }
 .sg-split__detail.is-opening > :not(.sg-pane-handle) { opacity: .35; pointer-events: none; transition: opacity .15s; }
 .sg-split__detail.is-opening::after { content: "Membuka " attr(data-opening) "…"; order: -1; position: sticky; top: 35%; z-index: 5; align-self: center; height: 0; overflow: visible; transform: translateY(-50%); padding: 0; font: 600 15px/20px var(--font-sans); color: var(--ink); white-space: nowrap; }
 .sg-split__detail.is-opening::before { content: ""; order: -2; position: sticky; top: calc(35% - 44px); z-index: 5; align-self: center; width: 28px; height: 28px; margin-top: 8px; border-radius: 50%; border: 3px solid var(--signal); border-right-color: transparent; animation: sg-spin .8s linear infinite; }
+/* kartu yang diketuk: garis berjalan di atas kartu + isi agak redup sampai detail terbuka */
+.sg-card.is-opening { background-image: linear-gradient(90deg, transparent, var(--signal), transparent); background-size: 45% 3px; background-repeat: no-repeat; background-position: -50% 0; animation: sg-card-load 1s ease-in-out infinite; }
+.sg-card.is-opening > * { opacity: .6; transition: opacity .15s; }
+@keyframes sg-card-load { to { background-position: 150% 0; } }
+/* daftar kartu dimuat ulang (cari / filter: is-loading, redup; realtime: is-refreshing, hanya garis) */
+.sg-cards { position: relative; }
+.sg-cards.is-loading::before, .sg-cards.is-refreshing::before { content: ""; position: absolute; z-index: 6; top: -6px; left: 0; right: 0; height: 3px; border-radius: 3px;
+    background: linear-gradient(90deg, transparent, var(--signal), transparent) no-repeat; background-size: 35% 100%; background-position: -40% 0; animation: sg-card-load 1s ease-in-out infinite; }
+.sg-cards.is-loading > * { opacity: .45; pointer-events: none; transition: opacity .15s; }
+.sg-cards.is-loading::after { content: "Memuat data…"; position: absolute; z-index: 6; top: 8px; left: 50%; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px;
+    background: var(--surface-raised); box-shadow: 0 2px 8px rgba(0,0,0,.12); font: 600 13px/18px var(--font-sans); color: var(--ink); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .sg-card.is-opening, .sg-cards.is-loading::before, .sg-cards.is-refreshing::before { animation-duration: 2.4s; } }
 @media (prefers-reduced-motion: reduce) { .sg-card.is-opening .sg-card__actions::before, .sg-split__detail.is-opening::before { animation-duration: 2.4s; } }
 
 /* Foto karyawan dari HRD di daftar petugas & slot petugas (partials/person-avatar); gagal dimuat / tanpa foto -> inisial */

@@ -956,6 +956,8 @@
             const url = new URL(location.href);
             const q = searchInput.value.trim();
             if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
+            const list = document.querySelector('.sg-cards');
+            if (list) list.classList.add('is-loading');
             try {
                 const res = await fetch(url, { headers: { 'Accept': 'text/html' }, cache: 'no-store' });
                 if (seq !== searchSeq) return;   // sudah ada ketikan baru
@@ -969,6 +971,9 @@
                 history.replaceState(history.state, '', url);
             } catch (e) {
                 location.href = url;
+            } finally {
+                const cards = document.querySelector('.sg-cards');
+                if (cards && seq === searchSeq) cards.classList.remove('is-loading');
             }
         };
         searchInput.addEventListener('input', () => {
@@ -1050,8 +1055,16 @@
             detailPane.dataset.opening = (card.querySelector('.sg-card__no') || {}).textContent || '';
         }
     });
+    // pindah filter / lokasi (halaman dimuat ulang): daftar kartu langsung ditandai "Memuat data…"
+    document.addEventListener('click', e => {
+        const chip = e.target.closest('.sg-filters a[href], .sg-keluar a[href]');
+        if (!chip || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || chip.target === '_blank') return;
+        const list = document.querySelector('.sg-cards');
+        if (list) list.classList.add('is-loading');
+    });
     window.addEventListener('pageshow', e => {
         if (!e.persisted) return;
+        document.querySelectorAll('.sg-cards.is-loading').forEach(l => l.classList.remove('is-loading'));
         document.querySelectorAll('.sg-card.is-opening').forEach(c => c.classList.remove('is-opening', 'is-selected'));
         if (prevSelected) prevSelected.classList.add('is-selected');
         if (detailPane) detailPane.classList.remove('is-opening');
@@ -3367,6 +3380,8 @@
     async function refreshList() {
         if (listBusy) return;
         listBusy = true;
+        const list = document.querySelector('.sg-cards');
+        if (list) list.classList.add('is-refreshing');   // garis tipis di atas daftar selama data dimuat
         try {
             const res = await fetch(location.href, { headers: { 'Accept': 'text/html' }, cache: 'no-store' });
             if (!res.ok || res.redirected) return; // sesi habis -> biarkan, halaman berikutnya minta login
@@ -3385,6 +3400,7 @@
         } catch (e) {
         } finally {
             listBusy = false;
+            document.querySelectorAll('.sg-cards.is-refreshing').forEach(l => l.classList.remove('is-refreshing'));
         }
     }
 

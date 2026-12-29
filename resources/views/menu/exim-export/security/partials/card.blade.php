@@ -28,7 +28,15 @@
         ];
     }
     // truk / container terlanjur masuk tapi barang belum ready: tombol Batalkan di sebelah Edit (partials/cancel, cancelTruck)
-    $canCancel = ($cancelReady ?? false) && $ready && ($c->arrived_at || !empty($c->gate_arrive_at ?? null)) && !in_array($c->status, ['departed', 'rejected', 'cancelled'], true);
+    // "dianggap keluar" (markAssumedOut: tiba > ASSUMED_OUT_DAYS tanpa gate out) belum benar-benar keluar: tetap bisa dibatalkan
+    // sudah gate out tapi keluar kosong (batal muat: tidak ada carton dimuat / dicentang, attachStuffProgress) juga bisa dibatalkan
+    // "dianggap keluar" hanya kalau belum ada carton yang selesai dimuat; truk lama tanpa carton (total 0) tidak ditawari
+    $noneLoaded = !empty($c->stuff) && (int) $c->stuff->total > 0 && (int) $c->stuff->done === 0;
+    $emptyOut = !empty($c->gate_out_at) && $noneLoaded && (int) $c->stuff->scanned === 0;
+    $canCancel = ($cancelReady ?? false) && $ready && ($c->arrived_at || !empty($c->gate_arrive_at ?? null))
+        && (empty($c->gate_out_at) || $emptyOut)
+        && (!in_array($c->status, ['departed', 'rejected', 'cancelled'], true)
+            || ($c->status === 'departed' && ($emptyOut || (!empty($c->assumed_out) && $noneLoaded))));
     // truk / container dibatalkan (cancelTruck): kartu hanya dilihat, tidak bisa dibuka / diproses
     $isCancelled = $c->status === 'cancelled';
     if ($isCancelled) {

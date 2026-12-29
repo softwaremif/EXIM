@@ -822,7 +822,16 @@ class GateController extends Controller
         // cukup sudah tiba (Catat jam tiba) walau belum gate in: EXIM tidak bisa lagi mengubah truk yang sudah tiba
         // (ShipplanController::arrivedEditBlocked), batal kirim lewat sini
         abort_if(empty($cont->actcontdate) && empty($cont->{self::ARRIVE_COLUMN} ?? null), 422, 'Kedatangan truk / container ini belum tercatat.');
-        abort_if(!empty($cont->gate_out_at), 422, 'Truk / container ini sudah tercatat keluar, tidak bisa dibatalkan.');
+        // sudah gate out: hanya bisa dibatalkan kalau keluar kosong (batal muat): tidak ada carton dimuat / dicentang
+        if (!empty($cont->gate_out_at)) {
+            $tripPk = $this->tripReady() ? (int) ($cont->{self::TRIP_COLUMN} ?? 0) : 0;
+            $outConts = $tripPk > 0 ? DB::table('cont')->where(self::TRIP_COLUMN, $tripPk)->get(['contpk', 'exportpk']) : collect([$cont]);
+            $loaded = DB::connection('mysql_andon')->table('pack')
+                ->whereIn('exportpk', $outConts->pluck('exportpk')->map(fn($x) => (int) $x)->unique()->all())
+                ->whereIn('contpk', $outConts->pluck('contpk')->map(fn($x) => (int) $x)->all())
+                ->where(fn($q) => $q->whereIn('status', [6, 7])->orWhereNotNull('cekdate1'))->exists();
+            abort_if($loaded, 422, 'Truk / container ini sudah tercatat keluar dengan carton yang dimuat / dicentang, tidak bisa dibatalkan.');
+        }
 
         $v = $request->validate([
             'gate_cancel_at'     => 'required|date',
