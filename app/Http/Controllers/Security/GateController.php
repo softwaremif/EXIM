@@ -2323,26 +2323,34 @@ class GateController extends Controller
     {
         $c->carton_count = null;
         $c->lokasi_auto = null;
+        // truk / container gabungan: berita acara mencakup semua SP di truk (buyer, carton, lokasi, tujuan), bukan SP induk saja
+        $sps = isset($c->members) && $c->members->count() > 1 ? $c->members : collect([$c]);
+        $exportpks = $sps->pluck('exportpk')->map(fn($x) => (int) $x)->filter()->unique()->values()->all();
         try {
             // exportpk ikut difilter supaya memakai index (exportpk, exportdtpk, contpk), lihat attachStuffProgress
-            $pack = DB::connection('mysql_andon')->table('pack')->where('exportpk', $c->exportpk)->where('contpk', $c->contpk)
+            $pack = DB::connection('mysql_andon')->table('pack')->whereIn('exportpk', $exportpks)
+                ->whereIn('contpk', $sps->pluck('contpk')->map(fn($x) => (int) $x)->all())
                 ->selectRaw("COUNT(DISTINCT CASE WHEN bundlepk IS NOT NULL AND bundlepk <> 0 THEN CONCAT('b', bundlepk)
                     WHEN mixno IS NOT NULL AND mixno <> '' THEN CONCAT('m', mixno)
-                    ELSE CONCAT_WS('|', carton, POno, OP) END) AS cartons, GROUP_CONCAT(DISTINCT mif ORDER BY mif) AS mif")
+                    ELSE CONCAT_WS('|', contpk, carton, POno, OP) END) AS cartons, GROUP_CONCAT(DISTINCT mif ORDER BY mif) AS mif")
                 ->first();
             $c->carton_count = (int) ($pack->cartons ?? 0);
             $mifs = $pack->mif ?? null;
         } catch (\Throwable $e) {
             $mifs = null;   // database packing tidak bisa diakses: jumlah carton tidak tampil
         }
-        $exp = DB::table('export')->leftJoin('plb', 'plb.plbpk', '=', 'export.plbpk')
-            ->where('export.exportpk', $c->exportpk)->first(['export.factory', 'plb.plbnm', 'plb.kota']);
-        $mifs = $mifs ?: ($exp->factory ?? null);
+        $exps = DB::table('export')->leftJoin('plb', 'plb.plbpk', '=', 'export.plbpk')
+            ->whereIn('export.exportpk', $exportpks)->get(['export.exportpk', 'export.buyer', 'export.factory', 'plb.plbnm', 'plb.kota']);
+        $mifs = $mifs ?: $exps->pluck('factory')->filter()->implode(',');
         if ($mifs) {
-            $c->lokasi_auto = collect(explode(',', $mifs))->map(fn($m) => trim($m))->filter()->unique()
+            $c->lokasi_auto = collect(explode(',', $mifs))->map(fn($m) => trim($m))->filter()->unique()->sort()
                 ->map(fn($m) => 'MIF ' . $m)->implode(', ');
         }
-        $c->port_name = $exp && $exp->plbnm ? $exp->plbnm . ($exp->kota ? ', ' . $exp->kota : '') : null;
+        $c->port_name = $exps->filter(fn($e) => $e->plbnm)->map(fn($e) => $e->plbnm . ($e->kota ? ', ' . $e->kota : ''))
+            ->unique()->implode(' / ') ?: null;
+        // semua buyer SP di truk (export.buyer bisa berisi beberapa buyer, dipisah koma), urut SP
+        $c->buyer_all = $sps->map(fn($sp) => optional($exps->firstWhere('exportpk', (int) $sp->exportpk))->buyer ?? ($sp->buyer ?? null))
+            ->flatMap(fn($b) => explode(',', (string) $b))->map(fn($b) => trim($b))->filter()->unique()->implode(', ') ?: null;
         $c->escort = null;
         if (!empty($c->gate_escort_nrk)) {
             try {

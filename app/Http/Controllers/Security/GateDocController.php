@@ -39,6 +39,8 @@ class GateDocController extends GateController
         $c->seal_people = $ready ? $this->sealPeople($c) : [];
         $c->in_guards = $this->inGuards($c);
         if ($doc !== 'checklist') {
+            // truk gabungan: buyer, total carton, lokasi & tujuan dari semua SP di truk (sama dengan tab Muat)
+            $c->members = $this->tripMembers($c);
             $this->stuffingInfo($c);
         }
 

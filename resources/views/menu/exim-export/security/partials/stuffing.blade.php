@@ -10,7 +10,7 @@
     <dl class="sg-card__meta" style="margin:0">
         <dt>Tanggal</dt><dd>{{ $tanggal->isoFormat('dddd, D MMM YYYY') }}</dd>
         <dt>Truck / Nopol</dt><dd class="sg-mono">{{ $s->nopol ?: '-' }}</dd>
-        <dt>Buyer</dt><dd>{{ $s->buyer ?: '-' }}</dd>
+        <dt>Buyer</dt><dd>{{ ($s->buyer_all ?? null) ?: ($s->buyer ?: '-') }}</dd>
         <dt>Total carton</dt><dd>{{ $cartonText }}</dd>
     </dl>
     <div class="sg-field" data-field="gate_lokasi">

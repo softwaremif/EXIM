@@ -10,7 +10,7 @@
         <dt>Tanggal</dt><dd>{{ $tanggal ? \Carbon\Carbon::parse($tanggal)->isoFormat('dddd, D MMM YYYY') : '-' }}</dd>
         <dt>Truck / Nopol</dt><dd class="sg-mono">{{ $s->nopol ?: '-' }}</dd>
         <dt>Lokasi</dt><dd>{{ $s->gate_lokasi ?: '-' }}</dd>
-        <dt>Buyer</dt><dd>{{ $s->buyer ?: '-' }}</dd>
+        <dt>Buyer</dt><dd>{{ ($s->buyer_all ?? null) ?: ($s->buyer ?: '-') }}</dd>
         <dt>Jam buka</dt><dd>{{ $fmt($s->gate_open_at) }}</dd>
         <dt>Jam muat</dt><dd>{{ $fmt($s->gate_load_at) }}</dd>
         <dt>Total carton</dt><dd>{{ $cartonText }}</dd>

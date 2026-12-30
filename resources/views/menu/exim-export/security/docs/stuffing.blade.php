@@ -11,7 +11,7 @@
     </dl>
     <dl class="fields fields--2">
         <dt>Lokasi</dt><span class="colon">:</span><dd>{{ $s->gate_lokasi ?? '' }}</dd>
-        <span class="gap"></span><dt>Buyer</dt><span class="colon">:</span><dd>{{ $s->buyer }}</dd>
+        <span class="gap"></span><dt>Buyer</dt><span class="colon">:</span><dd>{{ ($s->buyer_all ?? null) ?: $s->buyer }}</dd>
         <dt>Jam buka</dt><span class="colon">:</span><dd>{{ $jam($s->gate_open_at ?? null) }}</dd>
         <span class="gap"></span><dt>Jam muat</dt><span class="colon">:</span><dd>{{ $jam($s->gate_load_at ?? null) }}</dd>
     </dl>
