@@ -5020,7 +5020,9 @@ class ShipplanController extends Controller
             'nopol'      => $leader->nopol ?: $cont->nopol,
             'contno'     => $leader->contno ?: $cont->contno,
             'eca'        => $eca,
-            'closed'     => LclTrip::hasGateData($leader) ? LclTrip::closedReason($leader) : null,
+            // closed: tidak bisa ditambah SP (ditolak security); late: sudah disegel / keluar, SP baru masuk sebagai susulan
+            'closed'     => LclTrip::hasGateData($leader) ? LclTrip::addBlockedReason($leader) : null,
+            'late'       => LclTrip::hasGateData($leader) && !LclTrip::addBlockedReason($leader) ? LclTrip::closedReason($leader) : null,
             'filled'     => LclTrip::hasGateData($leader),
             'departed'   => !empty($leader->gate_out_at),
             'members'    => array_map(fn($r) => $r + ['is_leader' => $trip && $r['contpk'] === $trip], $this->truckRows($members)),
@@ -5113,7 +5115,8 @@ class ShipplanController extends Controller
                 return $fail($this->idship($c->exportpk) . " sudah diisi security sebagai {$noun} lain, tidak bisa disatukan.");
             }
         }
-        if ($newcomers->isNotEmpty() && LclTrip::hasGateData($leader) && ($why = LclTrip::closedReason($leader))) {
+        // truk sudah disegel / keluar tetap bisa ditambah SP susulan (data kendaraan sama); hanya truk ditolak security yang ditutup
+        if ($newcomers->isNotEmpty() && LclTrip::hasGateData($leader) && ($why = LclTrip::addBlockedReason($leader))) {
             return $fail("SP tidak bisa ditambahkan ke {$noun} ini: " . $why);
         }
 

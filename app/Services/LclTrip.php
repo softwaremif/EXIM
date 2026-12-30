@@ -94,6 +94,19 @@ class LclTrip
     }
 
     // alasan truk tidak bisa menerima SP baru (sudah keluar / ditolak / seal terpasang), null = boleh
+    /**
+     * Truk yang tidak bisa ditambah SP sama sekali: hanya yang ditolak security. Truk yang sudah disegel / keluar tetap bisa
+     * ditambah SP susulan (data kendaraan, seal & jam keluar ikut tersalin; pelat & ECA tidak boleh berubah, lihat
+     * ShipplanController::truckSave). closedReason() dipakai sebagai keterangan "susulan".
+     */
+    public static function addBlockedReason($leader): ?string
+    {
+        if (isset($leader->gate_result) && $leader->gate_result !== null && (int) $leader->gate_result === 0) {
+            return 'Truk ditolak security (tidak lulus pemeriksaan).';
+        }
+        return null;
+    }
+
     public static function closedReason($leader): ?string
     {
         if (!empty($leader->gate_out_at)) {

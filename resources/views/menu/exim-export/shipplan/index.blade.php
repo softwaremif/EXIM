@@ -7986,7 +7986,7 @@
                 document.getElementById('trkColRef').textContent = lcl ? 'ECA · Plat' : 'ECA · No. container';
                 document.querySelector('#modalTruck .trk-icon').innerHTML = `<i class="bi ${lcl ? 'bi-truck' : 'bi-box-seam'}"></i>`;
                 const note = document.getElementById('trkNote');
-                if (!trkData.closed) {
+                if (!trkData.closed && !trkData.late) {
                     note.className = 'trk-note';
                     note.innerHTML = '<i class="bi bi-info-circle me-1"></i>' + noteText();
                 }
@@ -8141,7 +8141,12 @@
                 const note = document.getElementById('trkNote');
                 if (d.closed) {
                     note.className = 'trk-note trk-warn';
-                    note.innerHTML = `<i class="bi bi-slash-circle me-1"></i>${esc(d.closed)} SP lain tidak bisa ditambahkan ke ${noun()} ini.`
+                    note.innerHTML = `<i class="bi bi-slash-circle me-1"></i>${esc(d.closed)} SP lain tidak bisa ditambahkan ke ${noun()} ini.`;
+                } else if (d.late) {
+                    // sudah disegel / keluar: SP susulan boleh ditambah, pelat & ECA tetap
+                    note.className = 'trk-note trk-warn';
+                    note.innerHTML = `<i class="bi bi-exclamation-triangle me-1"></i>${esc(d.late)} SP baru masuk sebagai <b>susulan</b>: data kendaraan, seal`
+                        + `${d.departed ? ' &amp; jam keluar' : ''} ikut tersalin, pelat / no. container &amp; ECA tidak bisa diubah.`
                         + (d.departed ? ` SP yang barangnya tidak ikut (batal muat / salah gabung) bisa dilepas dengan tombol <b>Lepas</b>.` : '');
                 }
             }
@@ -8225,6 +8230,7 @@
                     + (lcl ? `• Plat semua SP: ${nopol.toUpperCase()}\n` : `• No. container semua SP: ${contno}\n`)
                     + `• ECA semua SP: ${fmtDate(eca)}\n`
                     + (trkData.filled && rows.length ? `• Data ${noun()} yang sudah diisi security (jam tiba, foto, checklist) ikut tersalin ke SP baru\n` : '')
+                    + (trkData.late && rows.length ? `• SUSULAN: ${trkData.late} SP baru ikut tercatat ${trkData.departed ? 'sudah keluar (jam keluar, seal)' : 'tersegel'} bersama ${noun()} ini. Pastikan barangnya memang ikut ${noun()} ini.\n` : '')
                     + `\nLanjutkan?`, { type: 'question', title: `Simpan satu ${noun()}?`, okText: 'Ya, simpan' });
                 if (!ok) return;
                 const btn = document.getElementById('btnTruckSave');
