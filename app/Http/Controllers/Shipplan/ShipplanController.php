@@ -5022,6 +5022,7 @@ class ShipplanController extends Controller
             'eca'        => $eca,
             'closed'     => LclTrip::hasGateData($leader) ? LclTrip::closedReason($leader) : null,
             'filled'     => LclTrip::hasGateData($leader),
+            'departed'   => !empty($leader->gate_out_at),
             'members'    => array_map(fn($r) => $r + ['is_leader' => $trip && $r['contpk'] === $trip], $this->truckRows($members)),
             'candidates' => array_map(function ($r) use ($cands, $multi) {
                 $c = $cands->firstWhere('contpk', $r['contpk']);
@@ -5180,16 +5181,28 @@ class ShipplanController extends Controller
         }
         $rows = DB::table('cont')->where($col, $trip)->get();
         $leader = $rows->firstWhere('contpk', $trip);
-        if ($leader && !empty($leader->gate_out_at)) {
-            return $fail(ucfirst($noun) . ' sudah keluar MIF, SP tidak bisa dilepas.');
-        }
         $others = $rows->where('contpk', '<>', $cont->contpk)->values();
         $isLeader = (int) $cont->contpk === $trip;
         if ($isLeader && $others->isNotEmpty() && LclTrip::hasGateData($cont)) {
-            return $fail("SP induk menyimpan data & foto {$noun} dari security, tidak bisa dilepas. Lepas SP lain di {$noun} ini.");
+            return $fail("SP induk menyimpan data & foto {$noun} dari security, tidak bisa dilepas. Lepas SP lain di {$noun} ini"
+                . (!empty($leader->gate_out_at) ? ", atau hubungi IT kalau SP induk yang batal muat / salah gabung." : '.'));
+        }
+        // sudah keluar MIF: hanya SP yang barangnya tidak ikut truk ini (batal muat / salah gabung) -- tidak ada carton
+        // SP ini yang dimuat (status 6/7) atau dicentang security. Pelat / no. container dikosongkan: SP butuh truk baru.
+        $departed = $leader && !empty($leader->gate_out_at);
+        if ($departed) {
+            $loaded = DB::connection('mysql_andon')->table('pack')->where('exportpk', $cont->exportpk)->where('contpk', $cont->contpk)
+                ->where(fn($q) => $q->whereIn('status', [6, 7])->orWhereNotNull('cekdate1'))
+                ->selectRaw("COUNT(DISTINCT CASE WHEN bundlepk IS NOT NULL AND bundlepk <> 0 THEN CONCAT('b', bundlepk) ELSE CONCAT(popk, '|', carton) END) n")
+                ->value('n');
+            if ($loaded > 0) {
+                return $fail(ucfirst($noun) . ' sudah keluar MIF dan ' . $this->idship($cont->exportpk) . " punya {$loaded} carton yang sudah dimuat / dicentang di {$noun} ini."
+                    . ' Batal muat: batalkan dulu stuffing carton SP ini (Packing List -> Batal stuffing) dan minta security mengosongkan centangnya, lalu lepas lagi.'
+                    . ' Salah gabung (barang ikut truk lain): hubungi IT untuk koreksi data.');
+            }
         }
 
-        DB::transaction(function () use ($cont, $others, $isLeader, $col, $leader) {
+        DB::transaction(function () use ($cont, $others, $isLeader, $col, $leader, $departed) {
             if ($isLeader) {
                 // induk belum diisi security: SP terkecil berikutnya jadi induk (truk tinggal 1 SP -> bukan truk bersama)
                 if ($others->isNotEmpty()) {
@@ -5200,7 +5213,8 @@ class ShipplanController extends Controller
             } else {
                 // lokasi tiba (MIF) pilihan EXIM tetap dipertahankan saat SP dilepas dari truk
                 $reset = array_fill_keys(array_diff(LclTrip::truckColumns(), [GateController::ARRIVE_MIF_COLUMN]), null)
-                    + ['gate_transporter' => null, $col => null];
+                    + ['gate_transporter' => null, $col => null]
+                    + ($departed ? ['nopol' => null, 'contno' => null] : []);
                 DB::table('cont')->where('contpk', $cont->contpk)->update($reset);
                 if ($others->count() === 1 && $leader) {
                     DB::table('cont')->where('contpk', $leader->contpk)->update([$col => null]);
@@ -5208,7 +5222,8 @@ class ShipplanController extends Controller
             }
         });
 
-        return response()->json(['success' => true, 'message' => $this->idship($cont->exportpk) . " dilepas dari {$noun}."]);
+        return response()->json(['success' => true, 'message' => $this->idship($cont->exportpk) . " dilepas dari {$noun}."
+            . ($departed ? " Isi {$noun} baru di Edit Shipment Plan (pelat / no. container & ECA), atau satukan ke {$noun} yang benar." : '')]);
     }
 
     // export.popks dipakai available_cartons() sebagai daftar popk yang

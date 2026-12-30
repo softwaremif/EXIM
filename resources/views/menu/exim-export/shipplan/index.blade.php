@@ -8247,7 +8247,9 @@
             async function release(exportpk, label, btn) {
                 showError('');
                 const n = noun();
-                const ok = await appConfirm(`Lepas ${label} dari ${n} ini?\n\nData ${n} yang tersalin ke ${label} (jam tiba, foto, checklist, dst.) dikosongkan, dan ${label} kembali menjadi ${n} sendiri.`,
+                const out = trkData && trkData.departed;
+                const ok = await appConfirm(`Lepas ${label} dari ${n} ini?\n\nData ${n} yang tersalin ke ${label} (jam tiba, foto, checklist, dst.) dikosongkan, dan ${label} kembali menjadi ${n} sendiri.`
+                    + (out ? `\n\n${n.charAt(0).toUpperCase() + n.slice(1)} ini sudah keluar MIF: hanya untuk SP yang barangnya tidak ikut (batal muat / salah gabung). Pelat / no. container ${label} dikosongkan, isi ${n} baru sesudahnya.` : ''),
                     { type: 'warning', title: `Lepas dari ${n}?`, okText: 'Ya, lepas' });
                 if (!ok) return;
                 btn.disabled = true;
