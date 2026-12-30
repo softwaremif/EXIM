@@ -4228,8 +4228,9 @@
                 $('#menu_add_pono').toggleClass('d-none', isCancelled || isSegel == 1);
                 // gabung shipment: tujuan harus aktif, belum Lock Shipment / Complete / keluar pabrik
                 $('#menu_merge').toggleClass('d-none', isCancelled || isSegel == 1 || isLeave == 1 || lockship == 1);
-                // gabung SP (satu truk LCL / satu container): shipment aktif yang containernya belum keluar pabrik
-                $('#menu_truck').toggleClass('d-none', isCancelled || isLeave == 1);
+                // gabung SP (satu truk LCL / satu container): shipment aktif. Truk sudah keluar pabrik tetap bisa dibuka untuk
+                // Lepas SP batal muat / salah gabung (truckRelease); menambah SP ke truk yang sudah keluar ditolak (closed)
+                $('#menu_truck').toggleClass('d-none', isCancelled);
                 $('#cancelled').toggleClass('d-none', !isCancelled);
                 // shipment hasil gabung: "Digabung ke SPxxxx" (bukan "Cancelled")
                 $('#cancelled').html(mergedTo
@@ -8140,7 +8141,8 @@
                 const note = document.getElementById('trkNote');
                 if (d.closed) {
                     note.className = 'trk-note trk-warn';
-                    note.innerHTML = `<i class="bi bi-slash-circle me-1"></i>${esc(d.closed)} SP lain tidak bisa ditambahkan ke ${noun()} ini.`;
+                    note.innerHTML = `<i class="bi bi-slash-circle me-1"></i>${esc(d.closed)} SP lain tidak bisa ditambahkan ke ${noun()} ini.`
+                        + (d.departed ? ` SP yang barangnya tidak ikut (batal muat / salah gabung) bisa dilepas dengan tombol <b>Lepas</b>.` : '');
                 }
             }
 
